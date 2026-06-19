@@ -2,3 +2,6 @@ FROM caddy:2-alpine
 COPY internal/web/static /srv/static
 COPY internal/web/app/docs /srv/static/docs
 COPY Caddyfile /etc/caddy/Caddyfile
+
+RUN CACHE_HASH="$(find /srv/static -type f -exec sha256sum {} \; | sort | sha256sum| cut -c1-12)" && \
+    sed -i "s|^const CACHE_NAME = \".*\";|const CACHE_NAME = \"ttc-shell-${CACHE_HASH}\";|" /srv/static/sw.js
