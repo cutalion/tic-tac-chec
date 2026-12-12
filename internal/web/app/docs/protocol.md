@@ -21,27 +21,39 @@ Tic-Tac-Chec is a 2-player board game on a 4x4 grid combining chess piece moveme
 
 ## Authentication
 
-All WebSocket and API endpoints require a client token.
+Guest clients use a token. Password accounts use a session cookie. Both can play in the same lobbies and rooms.
 
-### Obtain a Token
+### Guest play
 
 ```
 POST /api/clients
 → 201 {"token": "<client-id>"}
 ```
 
-### Use the Token
-
-Either method works for all authenticated endpoints:
-- Query parameter: `?token=<client-id>`
-- HTTP header: `Authorization: Bearer <client-id>`
-
-### Verify Token
+Send `Authorization: Bearer <client-id>` on HTTP requests. WebSocket clients can also use `?token=<client-id>`. Keep the token private. To verify it, send:
 
 ```
 GET /api/me?token=<client-id>
 → 200 {"token": "<client-id>"}
 ```
+
+### Password accounts
+
+For signup and sign-in, send `Content-Type: application/json` and a JSON body with `username` and `password` over HTTPS. Usernames are case-insensitive and accept 3–24 ASCII letters, digits or underscores. Passwords accept 15–128 Unicode characters. Spaces count and passwords are case-sensitive.
+
+| Request | Behavior |
+| --- | --- |
+| `POST /api/session` | Resume the browser cookie or, if absent or expired, the supplied guest bearer token. With neither, create a new guest and return 201. |
+| `POST /api/signup` | Send the guest bearer token to upgrade that player in place. Returns 201, invalidates the guest token and keeps the player's games. |
+| `POST /api/signin` | Authenticate with the password. Returns 200 and starts an independent session on this device. |
+| `GET /api/me` | Return the current identity or 401 if the credentials are invalid. |
+| `POST /api/signout` | Revoke the current cookie, disconnect its sockets and clear the cookie. Returns 204. |
+
+Signed-in responses identify the player as `{"username":"EndGame"}`. The browser sends the HttpOnly session cookie on same-origin requests and WebSocket handshakes. Sessions expire after 30 days. Omit guest headers and the `token` query parameter in the game examples below when using a cookie.
+
+Malformed credentials return 400, wrong credentials return 401, and an unavailable username returns 409. A 429 response includes `Retry-After` in seconds. Sign out before switching accounts.
+
+If the same player opens the same lobby or room on another device, the previous socket closes with code `4001`. Stop reconnecting that socket so the new device can play.
 
 ## Starting a Game
 

@@ -23,7 +23,11 @@ Every step here was something I didn't know how to do before.
 
 ## 👉 Play it: [ttc.ctln.pw](https://ttc.ctln.pw)
 
-No install, no signup. Pick a difficulty and play against a bot, or invite a friend with a link.
+Play as a guest against a bot or invite a friend with a link. No installation or account required.
+
+Choose **Sign up** on the home screen or your profile to keep your games, stats and original join date across devices. Use a username and a password of 15–128 characters. Save both in a password manager. The game has no email or password recovery.
+
+**Sign in** opens your existing record. Any guest games on that browser stay separate and return when you **Sign out** from your profile. Other devices stay signed in.
 
 <p align="center">
   <a href="https://ttc.ctln.pw"><img src="web-gameplay.gif" width="50%" alt="Gameplay demo" /></a>
@@ -59,7 +63,7 @@ A single game; many ways to play it, and a small zoo of things to learn from:
 Web server (browser UI, PvP + vs bot):
 
 ```bash
-go run ./cmd/web
+go run -tags dev ./cmd/web
 # → http://localhost:8080
 ```
 
@@ -70,6 +74,22 @@ go run ./cmd/tui/
 ```
 
 [![TUI gameplay](tui-gameplay.gif)](https://asciinema.org/a/EBRFrNjgfLJ6Q7rp)
+
+### Account tests
+
+Run `go test -race ./...` for the HTTP, WebSocket and SQLite tests. The optional [browser tests](tests/browser/accounts.spec.cjs) use Playwright and create test accounts. Start a local server with a disposable database from the repository root.
+
+```sh
+DB_PATH="$(mktemp -d)/test.db" go run -tags dev ./cmd/web
+```
+
+In a second terminal, run the tests from the same directory. Set `PORT` in both terminals to use a port other than 8080.
+
+```sh
+npm install --no-save --no-package-lock --prefix tests/browser playwright
+tests/browser/node_modules/.bin/playwright install chromium
+tests/browser/node_modules/.bin/playwright test tests/browser --output tmp/browser-results
+```
 
 ## Play Over SSH
 

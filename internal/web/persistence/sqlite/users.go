@@ -13,6 +13,7 @@ type User struct {
 	ID        string
 	PlayerID  string
 	CreatedAt time.Time
+	Username  string
 }
 
 type UserStore struct {
@@ -21,7 +22,10 @@ type UserStore struct {
 
 const (
 	insertUserSQL = `INSERT INTO users (id, created_at) VALUES (?, ?)`
-	selectUserSQL = `SELECT users.id as user_id, players.id as player_id, users.created_at FROM users INNER JOIN players ON users.id = players.user_id WHERE users.id = ?`
+	selectUserSQL = `
+		SELECT users.id, players.id, users.created_at, COALESCE(accounts.username, '')
+		FROM users JOIN players ON users.id = players.user_id
+		LEFT JOIN accounts ON accounts.user_id = users.id WHERE users.id = ?`
 )
 
 func (s *UserStore) Create(ctx context.Context) (User, error) {
@@ -51,11 +55,14 @@ func (s *UserStore) Create(ctx context.Context) (User, error) {
 }
 
 func (s *UserStore) Get(ctx context.Context, id string) (User, error) {
-	row := s.db.QueryRowContext(ctx, selectUserSQL, id)
-	var idStr string
-	var playerID string
+	return scanUser(s.db.QueryRowContext(ctx, selectUserSQL, id))
+}
+
+func scanUser(row rowScanner, extra ...any) (User, error) {
+	var user User
 	var createdAtStr string
-	if err := row.Scan(&idStr, &playerID, &createdAtStr); err != nil {
+	fields := []any{&user.ID, &user.PlayerID, &createdAtStr, &user.Username}
+	if err := row.Scan(append(fields, extra...)...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrNotFound
 		}
@@ -65,5 +72,6 @@ func (s *UserStore) Get(ctx context.Context, id string) (User, error) {
 	if err != nil {
 		return User{}, err
 	}
-	return User{ID: idStr, PlayerID: playerID, CreatedAt: createdAt}, nil
+	user.CreatedAt = createdAt
+	return user, nil
 }

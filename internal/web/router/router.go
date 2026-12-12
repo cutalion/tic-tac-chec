@@ -15,6 +15,14 @@ func New(a *api.API, cfg config.Config) http.Handler {
 	r.Use(corsMiddleware(*cfg.Server))
 
 	r.Route("/api", func(r chi.Router) {
+		r.Use(middleware.SetHeader("Cache-Control", "no-store"))
+		r.Group(func(r chi.Router) {
+			r.Use(http.NewCrossOriginProtection().Handler)
+			r.Post("/session", a.ResumeSession)
+			r.Post("/signup", a.SignUp)
+			r.Post("/signin", a.SignIn)
+			r.Post("/signout", a.SignOut)
+		})
 		r.Post("/clients", a.CreateClient)
 		r.Post("/lobbies", a.CreateLobby)
 		r.Post("/bot-game", a.BotGame)
@@ -24,9 +32,9 @@ func New(a *api.API, cfg config.Config) http.Handler {
 	})
 
 	r.Route("/ws", func(r chi.Router) {
-		r.Get("/lobby", a.DefaultLobby)
-		r.Get("/lobby/{id}", a.Lobby)
-		r.Get("/room/{id}", a.Room)
+		r.Get("/lobby", a.Socket(a.DefaultLobby))
+		r.Get("/lobby/{id}", a.Socket(a.Lobby))
+		r.Get("/room/{id}", a.Socket(a.Room))
 	})
 
 	registerStaticRoutes(r, cfg)

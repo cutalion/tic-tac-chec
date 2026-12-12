@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 
 	"github.com/go-chi/chi/v5/middleware"
 )
@@ -35,8 +36,9 @@ func redactURI(uri string) string {
 	q := u.Query()
 	changed := false
 
-	for _, key := range []string{"token"} {
-		if q.Get(key) != "" {
+	for key := range q {
+		switch strings.ToLower(key) {
+		case "token", "password", "username":
 			q.Set(key, "[FILTERED]")
 			changed = true
 		}

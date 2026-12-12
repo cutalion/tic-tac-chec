@@ -28,7 +28,7 @@ type waiter struct {
 
 type LobbyInterface interface {
 	Join(client clients.Client) (<-chan PairingResult, error)
-	Leave(clientID clients.ClientID)
+	Leave(results <-chan PairingResult)
 }
 
 type LobbyID string
@@ -64,7 +64,7 @@ func (l *Lobby) Join(client clients.Client) (<-chan PairingResult, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	slog.Info("lobby.join", "client_id", client.ID)
+	slog.Info("lobby.join", "player_id", client.PlayerID)
 
 	if l.completed != nil {
 		if client.ID == l.completed.Pairing.Players[1].ID || client.ID == l.completed.Pairing.Players[0].ID {
@@ -140,15 +140,12 @@ func (l *Lobby) Join(client clients.Client) (<-chan PairingResult, error) {
 	return results2, nil
 }
 
-func (l *Lobby) Leave(clientID clients.ClientID) {
+func (l *Lobby) Leave(results <-chan PairingResult) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if l.waiter == nil {
-		return
-	}
-
-	if l.waiter.client.ID == clientID {
+	// A newer connection from the same player may already be waiting.
+	if l.waiter != nil && l.waiter.results == results {
 		l.waiter = nil
 	}
 }

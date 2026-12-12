@@ -9,6 +9,9 @@ import (
 	"github.com/coder/websocket"
 )
 
+// StatusReplaced tells a displaced tab not to reconnect over the new one.
+const StatusReplaced websocket.StatusCode = 4001
+
 type LobbyWaitMessage struct {
 	Type string `json:"type"`
 }

@@ -263,6 +263,7 @@ func TestReactionMessage(t *testing.T) {
 }
 
 func TestStaticRoutesServeIndexForKnownPathsAnd404ForUnknown(t *testing.T) {
+	t.Chdir("../..") // The dev router reads templates from the repository root.
 	router, _ := setupAppServer(t)
 
 	tests := []struct {

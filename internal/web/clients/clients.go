@@ -12,6 +12,8 @@ type Client struct {
 	ID        ClientID
 	PlayerID  string
 	CreatedAt time.Time
+	Username  string
+	ExpiresAt time.Time
 }
 
 type ClientID string
@@ -25,6 +27,7 @@ const (
 type ClientService interface {
 	Create(ctx context.Context) (*Client, error)
 	Lookup(ctx context.Context, id ClientID) (*Client, error)
+	BySession(ctx context.Context, hash [32]byte) (*Client, error)
 }
 
 type clientService struct {
@@ -50,5 +53,20 @@ func (s *clientService) Lookup(ctx context.Context, id ClientID) (*Client, error
 	if err != nil {
 		return nil, err
 	}
+	// Only guests can authenticate with their original client ID.
+	if user.Username != "" {
+		return nil, store.ErrNotFound
+	}
 	return &Client{ID: ClientID(user.ID), PlayerID: user.PlayerID, CreatedAt: user.CreatedAt}, nil
+}
+
+func (s *clientService) BySession(ctx context.Context, hash [32]byte) (*Client, error) {
+	user, expiresAt, err := s.users.BySession(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{
+		ID: ClientID(user.ID), PlayerID: user.PlayerID, CreatedAt: user.CreatedAt,
+		Username: user.Username, ExpiresAt: expiresAt,
+	}, nil
 }

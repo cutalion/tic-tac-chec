@@ -20,10 +20,14 @@ func ServeRoom(ctx context.Context, ws *websocket.Conn, room *game.Room, partici
 	defer close(commands)
 	// do not close events, it will be closed by the room
 
-	room.Reconnect <- game.ReconnectInfo{
+	select {
+	case room.Reconnect <- game.ReconnectInfo{
 		PlayerID: participant.PlayerID,
 		Commands: commands,
 		Updates:  events,
+	}:
+	case <-ctx.Done():
+		return
 	}
 
 	if err := sendMessage(ctx, ws, RoomJoinedMessage{
@@ -35,7 +39,9 @@ func ServeRoom(ctx context.Context, ws *websocket.Conn, room *game.Room, partici
 		return
 	}
 
+	writerDone := make(chan struct{})
 	go func() {
+		defer close(writerDone)
 		for event := range events {
 			msg, ok := roomEventMessage(event)
 			if !ok {
@@ -48,12 +54,17 @@ func ServeRoom(ctx context.Context, ws *websocket.Conn, room *game.Room, partici
 				return
 			}
 		}
+		// Reconnecting the same player closes the previous updates channel.
+		// Stop that socket before it attempts to take the seat back.
+		ws.Close(StatusReplaced, "game opened elsewhere")
 	}()
 
 	for {
 		msgType, msg, err := ws.Read(ctx)
 		if err != nil {
-			slog.Error("ws.read_failed", "err", err)
+			if ctx.Err() == nil && websocket.CloseStatus(err) == -1 {
+				slog.Error("ws.read_failed", "err", err)
+			}
 			return
 		}
 
@@ -67,6 +78,7 @@ func ServeRoom(ctx context.Context, ws *websocket.Conn, room *game.Room, partici
 			continue
 		}
 
+		var command game.Command
 		switch envelope.Type {
 		case "move":
 			var move InboundMoveMessage
@@ -92,21 +104,28 @@ func ServeRoom(ctx context.Context, ws *websocket.Conn, room *game.Room, partici
 				continue
 			}
 
-			commands <- game.MoveCommand{Piece: piece, To: to}
+			command = game.MoveCommand{Piece: piece, To: to}
 		case "rematch":
-			commands <- game.RematchCommand{PlayerID: participant.PlayerID}
+			command = game.RematchCommand{PlayerID: participant.PlayerID}
 		case "reaction":
 			var reaction InboundReactionMessage
 			if err := json.Unmarshal(msg, &reaction); err != nil {
 				sendMessage(ctx, ws, ErrorMessage{Type: "error", Error: err.Error()})
 				continue
 			}
-			commands <- game.ReactionCommand{PlayerID: participant.PlayerID, Reaction: reaction.Reaction}
+			command = game.ReactionCommand{PlayerID: participant.PlayerID, Reaction: reaction.Reaction}
 
 		default:
 			slog.Warn("ws.invalid_command", "type", envelope.Type)
 			sendMessage(ctx, ws, ErrorMessage{Type: "error", Error: "invalid command"})
 			continue
+		}
+		select {
+		case commands <- command:
+		case <-writerDone:
+			return
+		case <-ctx.Done():
+			return
 		}
 	}
 }

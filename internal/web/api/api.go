@@ -15,6 +15,9 @@ type API struct {
 	bots           bots.Bots
 	db             *store.Store
 	allowedOrigins []string
+	sockets        socketSessions
+	attempts       passwordAttempts
+	hashSlots      chan struct{}
 }
 
 func NewAPI(clients clients.ClientService, lobbyRegistry lobby.Registry, roomRegistry room.Registry, bots bots.Bots, db *store.Store, allowedOrigins []string) *API {
@@ -25,5 +28,6 @@ func NewAPI(clients clients.ClientService, lobbyRegistry lobby.Registry, roomReg
 		bots:           bots,
 		db:             db,
 		allowedOrigins: allowedOrigins,
+		hashSlots:      make(chan struct{}, 2), // Bound concurrent Argon2 memory in the 256 MiB web container.
 	}
 }

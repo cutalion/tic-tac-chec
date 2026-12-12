@@ -11,13 +11,14 @@ import (
 
 func ServeLobby(ctx context.Context, sock *websocket.Conn, lobby *lobby.Lobby, client clients.Client) {
 	defer sock.Close(websocket.StatusNormalClosure, "we're closing. bye!")
+	ctx = sock.CloseRead(ctx)
 
 	results, err := lobby.Join(client)
 	if err != nil {
 		sock.Close(websocket.StatusPolicyViolation, err.Error())
 		return
 	}
-	defer lobby.Leave(client.ID)
+	defer lobby.Leave(results)
 
 	if err := sendMessage(ctx, sock, LobbyWaitMessage{Type: "waiting"}); err != nil {
 		return
@@ -26,6 +27,7 @@ func ServeLobby(ctx context.Context, sock *websocket.Conn, lobby *lobby.Lobby, c
 	select {
 	case result, ok := <-results:
 		if !ok {
+			sock.Close(StatusReplaced, "lobby opened elsewhere")
 			return
 		}
 

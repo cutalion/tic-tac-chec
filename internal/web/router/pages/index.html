@@ -124,6 +124,7 @@
             <div id="home-view" class="home-view hidden">
                 <a id="open-profile" href="/profile" aria-label="Open profile" title="Profile">
                     <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></svg>
+                    <span id="account-initial" class="ph-no-capture ph-mask" hidden></span>
                 </a>
                 <div class="home-hero">
                     <div id="home-board" class="home-board" aria-hidden="true"></div>
@@ -150,7 +151,14 @@
                 <p id="invite-status" class="invite-status" aria-live="polite"></p>
                 <p id="install-status" class="install-status hidden" aria-live="polite"></p>
 
-                <a id="open-rules-btn" class="home-rules-link" href="/rules">How to play →</a>
+                <nav class="home-tools" aria-label="Game and account">
+                    <a id="open-rules-btn" class="home-rules-link" href="/rules">How to play →</a>
+                    <div id="home-guest" hidden>
+                        <button type="button" class="text-action" data-auth="signin">Sign in</button>
+                        <button type="button" class="text-action" data-auth="signup">Sign up</button>
+                    </div>
+                    <a href="/profile" id="home-account" class="text-action ph-no-capture ph-mask" hidden></a>
+                </nav>
 
                 <div class="home-links">
                     <a href="https://github.com/cutalion/tic-tac-chec" target="_blank" rel="noopener" aria-label="GitHub repository">
@@ -162,7 +170,20 @@
                 </div>
             </div>
             <section id="profile-view" class="profile-view hidden" aria-labelledby="profile-heading">
-                <header><h2 id="profile-heading" tabindex="-1">Me</h2><p id="profile-joined"></p></header>
+                <header>
+                    <h2 id="profile-heading" class="ph-no-capture ph-mask" tabindex="-1">Me</h2>
+                    <p id="profile-joined"></p>
+                    <button type="button" class="text-action" id="sign-out" hidden>Sign out</button>
+                    <p id="sign-out-error" role="alert"></p>
+                </header>
+                <section class="card" id="profile-guest" hidden>
+                    <h3>Playing as a guest</h3>
+                    <p>Sign up to keep your games and stats across devices.</p>
+                    <div class="home-cta-grid">
+                        <button type="button" class="primary-action" data-auth="signup">Sign up</button>
+                        <button type="button" class="secondary-action" data-auth="signin">Sign in</button>
+                    </div>
+                </section>
                 <div id="profile-content" hidden>
                     <section class="card">
                         <h3>Game record</h3>
@@ -200,6 +221,45 @@
             <div id="error-message"></div>
             <div id="overlay">Connecting...</div>
         </div>
+
+        <dialog id="auth-dialog" class="ph-no-capture ph-mask" aria-labelledby="auth-heading" aria-describedby="auth-description">
+            <form id="auth-form" action="/api/signin" method="post" novalidate>
+                <div class="auth-header">
+                    <span class="auth-piece" aria-hidden="true"><span class="piece-glyph piece-black"></span></span>
+                    <h2 id="auth-heading">Sign in</h2>
+                    <button type="button" class="auth-icon" id="auth-close" aria-label="Close">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>
+                    </button>
+                </div>
+                <p id="auth-description"></p>
+                <div class="auth-field">
+                    <label for="auth-username">Username</label>
+                    <input id="auth-username" type="text" name="username" autocomplete="username" autocapitalize="none"
+                        autocorrect="off" spellcheck="false" aria-describedby="username-hint" aria-errormessage="auth-error" required autofocus />
+                    <p id="username-hint" hidden>3–24 characters (A–Z, a–z, 0–9 or _).</p>
+                </div>
+                <div class="auth-field">
+                    <label for="auth-password">Password</label>
+                    <div class="password-field">
+                        <input id="auth-password" type="password" name="password" autocomplete="current-password"
+                            autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="password-hint" aria-errormessage="auth-error" required />
+                        <button type="button" id="show-password" class="auth-icon" aria-label="Show password">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>
+                                <path id="eye-slash" d="M3 3l18 18"/>
+                            </svg>
+                        </button>
+                    </div>
+                    <p id="password-hint" hidden>15–128 characters. You can’t reset it.</p>
+                </div>
+                <p id="auth-error" role="alert"></p>
+                <button type="submit" id="auth-submit" class="primary-action">Sign in</button>
+                <div class="auth-footer">
+                    <span id="auth-question">New here?</span>
+                    <button type="button" class="text-action" id="auth-switch">Sign up</button>
+                </div>
+            </form>
+        </dialog>
 
         <script>
             window.__reactionEmojis = __REACTION_EMOJIS__;

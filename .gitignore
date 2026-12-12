@@ -8,6 +8,9 @@
 *.test
 *.out
 
+# Optional browser tests
+/tests/browser/node_modules/
+
 # IDE
 .idea/
 .vscode/

@@ -1,4 +1,6 @@
 const tokenKey = "ttc-client-token";
+const sessionChangeKey = "ttc-session-change";
+const SOCKET_REPLACED = 4001;
 const PIECE_CODES = {
   white: { pawn: "WP", rook: "WR", bishop: "WB", knight: "WN" },
   black: { pawn: "BP", rook: "BR", bishop: "BB", knight: "BN" },
@@ -63,6 +65,7 @@ const state = {
   phase: "connecting",
   route: "home",
   token: null,
+  username: null,
   lobbyId: null,
   lobbyShareStatus: null,
   roomId: null,
@@ -99,11 +102,21 @@ const exitBtn = document.getElementById("exit-btn");
 const themeToggle = document.getElementById("theme-toggle");
 const homeView = document.getElementById("home-view");
 const profileView = document.getElementById("profile-view");
+const profileHeading = document.getElementById("profile-heading");
 const profileContent = document.getElementById("profile-content");
 const profileJoined = document.getElementById("profile-joined");
 const profileHistory = document.getElementById("profile-history");
 const profileStatus = document.getElementById("profile-status");
 const profileAction = document.getElementById("profile-action");
+const authDialog = document.getElementById("auth-dialog");
+const authForm = document.getElementById("auth-form");
+const authUsername = document.getElementById("auth-username");
+const authPassword = document.getElementById("auth-password");
+const authError = document.getElementById("auth-error");
+const authSubmit = document.getElementById("auth-submit");
+const authSwitch = document.getElementById("auth-switch");
+const showPassword = document.getElementById("show-password");
+const signOut = document.getElementById("sign-out");
 let profileRequest = null;
 let profileCursor = null;
 let profileNeedsSession = false;
@@ -257,6 +270,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (location.pathname === "/profile") {
       detectRoute();
       showProfileSessionError("Could not connect. Retry to restore your session.");
+    } else {
+      inviteStatus.textContent = "Could not connect. Reload to try again.";
     }
     render();
   });
@@ -265,6 +280,7 @@ document.addEventListener("DOMContentLoaded", () => {
 async function init() {
   bindTheme();
   bindExit();
+  bindAccount();
   bindHistory();
   bindInstall();
   bindVisibility();
@@ -272,7 +288,7 @@ async function init() {
   renderHomeBoard();
   initDifficulty();
 
-  state.token = await ensureClientToken();
+  await restoreSession();
   syncRoute();
 }
 
@@ -448,6 +464,7 @@ function detectRoute() {
 }
 
 function syncRoute() {
+  if (authDialog.open) authDialog.close();
   const leavingProfile = state.route === "profile";
   if (leavingProfile) clearProfile();
   detectRoute();
@@ -468,54 +485,50 @@ function syncRoute() {
   state.phase = "idle";
   render();
   if (state.route === "profile") {
-    document.getElementById("profile-heading").focus();
-    if (state.token) loadProfile();
+    profileHeading.focus();
+    if (state.token || state.username) loadProfile();
     else showProfileSessionError("Retry to restore your session.");
   } else if (leavingProfile && state.route === "home") {
     document.getElementById("open-profile").focus();
   }
 }
 
-async function ensureClientToken() {
-  const hashParams = new URLSearchParams(location.hash.slice(1));
-  const clientId = hashParams.get("clientId");
+function guestHeaders(token = state.token) {
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
-  if (clientId) {
-    // Network errors during hash validation propagate up — don't silently
-    // fall through to creating a new client when the server is down.
-    if (await tokenIsValid(clientId)) {
-      removeFromHashParams("clientId");
-      localStorage.setItem(tokenKey, clientId);
-      return clientId;
-    }
-    // Server explicitly rejected the hash clientId; fall through to stored.
-  }
-
+async function restoreSession() {
+  // Older room links carried the guest token in their fragment.
+  const legacy = new URLSearchParams(location.hash.slice(1)).get("clientId");
+  if (legacy !== null) removeFromHashParams("clientId");
   const stored = localStorage.getItem(tokenKey);
-  if (stored) {
-    try {
-      if (await tokenIsValid(stored)) {
-        return stored;
-      }
-      // Server rejected stored token: clear and issue a new one.
-    } catch (error) {
-      // Network error: keep the stored token and bubble up so callers can
-      // retry later instead of losing identity during an outage.
-      console.warn("token validation unreachable, keeping stored token", error);
-      throw error;
-    }
+  const guest = stored || (location.pathname.startsWith("/room/") && legacy);
+  const validGuest = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(guest);
+  const response = await fetch("/api/session", {
+    method: "POST",
+    headers: validGuest ? guestHeaders(guest) : {},
+    signal: AbortSignal.timeout?.(15000),
+  });
+  if (!response.ok) throw new Error("Could not restore your session.");
+  const user = await response.json();
+  // Only guest credentials belong in localStorage. Keep a different guest's
+  // history on this device when signing in to an existing account.
+  if (user.token) localStorage.setItem(tokenKey, user.token);
+  setIdentity(user);
+}
+
+async function refreshSession() {
+  const wasSignedIn = !!state.username;
+  await restoreSession();
+  if (wasSignedIn && !state.username) {
+    resetReconnect();
+    navigate("/", { replace: true });
+    inviteStatus.textContent = "";
+    openAuth("signin");
+    showAuthError("Your session expired. Sign in again to continue.");
+    return false;
   }
-
-  localStorage.removeItem(tokenKey);
-
-  const response = await fetch("/api/clients", { method: "POST" });
-  if (!response.ok) {
-    throw new Error("failed to create client token");
-  }
-
-  const payload = await response.json();
-  localStorage.setItem(tokenKey, payload.token);
-  return payload.token;
+  return true;
 }
 
 function removeFromHashParams(paramName) {
@@ -527,19 +540,6 @@ function removeFromHashParams(paramName) {
     location.pathname + location.search + (nextHash ? `#${nextHash}` : "");
 
   window.history.replaceState({}, "", nextURL);
-}
-
-// Returns true if the server confirmed the token is valid, false if the server
-// explicitly rejected it (401/403). Throws on network errors so callers can
-// distinguish "server is down" from "my token is bad" — network errors must
-// NOT clear the stored token.
-async function tokenIsValid(token) {
-  const response = await fetch("/api/me", {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (response.status === 401 || response.status === 403) return false;
-  if (!response.ok) throw new Error("could not validate client token");
-  return true;
 }
 
 function connectLobby() {
@@ -554,9 +554,7 @@ function connectLobby() {
   const lobbyPath = state.lobbyId
     ? `/ws/lobby/${encodeURIComponent(state.lobbyId)}`
     : "/ws/lobby";
-  const socket = new WebSocket(
-    wsURL(`${lobbyPath}?token=${encodeURIComponent(state.token)}`),
-  );
+  const socket = new WebSocket(wsURL(lobbyPath));
   ws = socket;
 
   socket.addEventListener("open", () => {
@@ -599,6 +597,7 @@ function connectLobby() {
 
     ws = null;
     console.debug("lobby ws close", event.code, event.reason);
+    if (event.code === SOCKET_REPLACED) return leaveReplacedSession();
     if (state.route === "lobby") {
       state.phase = "connectionLost";
       render();
@@ -628,11 +627,7 @@ function connectRoom() {
   state.error = null;
   render();
 
-  const socket = new WebSocket(
-    wsURL(
-      `/ws/room/${encodeURIComponent(state.roomId)}?token=${encodeURIComponent(state.token)}`,
-    ),
-  );
+  const socket = new WebSocket(wsURL(`/ws/room/${encodeURIComponent(state.roomId)}`));
   ws = socket;
 
   socket.addEventListener("open", () => {
@@ -659,6 +654,7 @@ function connectRoom() {
 
     ws = null;
     console.debug("room ws close", event.code, event.reason);
+    if (event.code === SOCKET_REPLACED) return leaveReplacedSession();
 
     if (state.route !== "room") {
       return;
@@ -1422,6 +1418,12 @@ function leaveCurrentPage() {
   navigateToHome();
 }
 
+function leaveReplacedSession() {
+  resetReconnect();
+  navigate("/", { replace: true });
+  inviteStatus.textContent = "You’re playing in another tab or on another device.";
+}
+
 function scheduleReconnect() {
   cancelReconnect();
   const base = Math.min(1000 * Math.pow(2, reconnectAttempt), 30000);
@@ -1438,11 +1440,11 @@ function scheduleReconnect() {
     reconnectTimer = null;
     if (state.phase !== "connectionLost") return;
     try {
-      state.token = await ensureClientToken();
+      if (await refreshSession()) syncRoute();
     } catch (e) {
       console.warn("token refresh failed, will retry", e);
+      if (state.phase === "connectionLost") scheduleReconnect();
     }
-    syncRoute();
   }, delay);
 }
 
@@ -1483,9 +1485,7 @@ function navigateToNamedLobby(lobbyId) {
 }
 
 function navigateToRoom(roomId) {
-  navigate(
-    `/room/${encodeURIComponent(roomId)}#clientId=${encodeURIComponent(state.token)}`,
-  );
+  navigate(`/room/${encodeURIComponent(roomId)}`);
 }
 
 function navigate(path, { replace = false } = {}) {
@@ -1532,10 +1532,14 @@ async function startBotGame() {
       `/api/bot-game?difficulty=${encodeURIComponent(state.botDifficulty)}`,
       {
         method: "POST",
-        headers: { Authorization: `Bearer ${state.token}` },
+        headers: guestHeaders(),
       },
     );
 
+    if (response.status === 401 && state.username) {
+      if (await refreshSession()) inviteStatus.textContent = "Could not start bot game.";
+      return;
+    }
     if (!response.ok) {
       const text = await response.text();
       throw new Error(text || "failed to start bot game");
@@ -1892,7 +1896,9 @@ function cellNotation(row, col) {
 
 function wsURL(path) {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  return `${protocol}//${location.host}${path}`;
+  const url = new URL(path, `${protocol}//${location.host}`);
+  if (state.token) url.searchParams.set("token", state.token);
+  return url.href;
 }
 
 function isDark() {
@@ -2017,11 +2023,13 @@ function bindExit() {
   playBotBtn.addEventListener("click", () => {
     startBotGame();
   });
-  document.getElementById("open-profile").addEventListener("click", (event) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    navigate("/profile");
-  });
+  for (const link of document.querySelectorAll('a[href="/profile"]')) {
+    link.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      navigate("/profile");
+    });
+  }
   profileAction.addEventListener("click", () => {
     if (profileNeedsSession) location.reload();
     else loadProfile();
@@ -2035,6 +2043,187 @@ function bindExit() {
     disconnectSocket();
     navigateToHome();
   });
+}
+
+function setIdentity({ token = null, username = null }) {
+  state.token = token;
+  state.username = username;
+  const accountLink = document.getElementById("home-account");
+  accountLink.textContent = username || "";
+  accountLink.hidden = !username;
+  document.getElementById("home-guest").hidden = !token;
+  const initial = document.getElementById("account-initial");
+  initial.textContent = username ? username[0].toUpperCase() : "";
+  initial.hidden = !username;
+  document.querySelector("#open-profile svg").classList.toggle("hidden", !!username);
+  profileHeading.textContent = username || "Me";
+  document.getElementById("profile-guest").hidden = !token;
+  signOut.hidden = !username;
+  document.getElementById("sign-out-error").textContent = "";
+}
+
+function bindAccount() {
+  document.querySelector(".auth-piece .piece-glyph").innerHTML = PIECE_SVGS.knight;
+  for (const button of document.querySelectorAll("[data-auth]")) {
+    button.addEventListener("click", () => openAuth(button.dataset.auth));
+  }
+  document.getElementById("auth-close").addEventListener("click", () => authDialog.close());
+  authDialog.addEventListener("close", () => {
+    authForm.reset();
+    revealPassword(false);
+    clearAuthError();
+  });
+  authDialog.addEventListener("cancel", (event) => {
+    if (authSubmit.disabled) event.preventDefault();
+  });
+  authDialog.addEventListener("click", (event) => {
+    if (event.target === authDialog && !authSubmit.disabled) authDialog.close();
+  });
+  authSwitch.addEventListener("click", () => {
+    setAuthMode(authForm.dataset.mode === "signup" ? "signin" : "signup");
+    authUsername.focus();
+  });
+  showPassword.addEventListener("click", () => revealPassword(authPassword.type === "password"));
+  authForm.addEventListener("input", clearAuthError);
+  authForm.addEventListener("submit", submitAccount);
+  signOut.addEventListener("click", endSession);
+  window.addEventListener("storage", (event) => {
+    if (event.key !== sessionChangeKey) return;
+    // Cookies are shared by tabs. Never keep another player's profile or
+    // reconnect to their game after a change of account.
+    clearProfile();
+    disconnectSocket();
+    if (state.route === "room" || state.route === "lobby") location.replace("/");
+    else location.reload();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) location.reload();
+  });
+}
+
+function openAuth(mode) {
+  setAuthMode(mode);
+  authDialog.showModal();
+  authDialog.scrollTop = 0;
+}
+
+function setAuthMode(mode) {
+  const signup = mode === "signup";
+  authForm.dataset.mode = mode;
+  authForm.action = "/api/" + mode;
+  authSubmit.textContent = signup ? "Sign up" : "Sign in";
+  document.getElementById("auth-heading").textContent = signup ? "Create account" : "Sign in";
+  document.getElementById("auth-description").textContent = signup
+    ? "Keep your games and stats across devices."
+    : "Your guest games will stay on this device.";
+  document.getElementById("username-hint").hidden = !signup;
+  document.getElementById("password-hint").hidden = !signup;
+  authPassword.autocomplete = signup ? "new-password" : "current-password";
+  authPassword.value = "";
+  revealPassword(false);
+  document.getElementById("auth-question").textContent = signup ? "Already have an account?" : "New here?";
+  authSwitch.textContent = signup ? "Sign in" : "Sign up";
+  clearAuthError();
+}
+
+function revealPassword(visible) {
+  authPassword.type = visible ? "text" : "password";
+  showPassword.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+}
+
+function clearAuthError() {
+  authError.textContent = "";
+  if (authError.parentElement !== authForm) authSubmit.before(authError);
+  authUsername.removeAttribute("aria-invalid");
+  authPassword.removeAttribute("aria-invalid");
+}
+
+function showAuthError(message, field) {
+  if (field) {
+    field.setAttribute("aria-invalid", "true");
+    field.closest(".auth-field").append(authError);
+    field.focus();
+  }
+  authError.textContent = message;
+  authError.scrollIntoView({ block: "nearest" });
+}
+
+async function submitAccount(event) {
+  event.preventDefault();
+  if (authSubmit.disabled) return;
+  clearAuthError();
+  const signup = authForm.dataset.mode === "signup";
+  const username = authUsername.value.trim();
+  const password = authPassword.value;
+  if (!/^[a-zA-Z0-9_]{3,24}$/.test(username)) {
+    return showAuthError("Use 3–24 characters for your username. Choose A–Z, a–z, 0–9 or _.", authUsername);
+  }
+  const length = [...password.normalize()].length;
+  if (!password) return showAuthError("Enter your password.", authPassword);
+  if (length > 128) return showAuthError("Use at most 128 characters.", authPassword);
+  if (signup && length < 15) return showAuthError("Enter at least 15 characters.", authPassword);
+  if (signup && !password.trim()) return showAuthError("Use more than just spaces.", authPassword);
+  if (!navigator.cookieEnabled) return showAuthError("Enable cookies to sign in on this device.");
+
+  revealPassword(false);
+  authSubmit.textContent = signup ? "Creating account…" : "Signing in…";
+  for (const control of authForm.elements) control.disabled = true;
+  try {
+    const response = await fetch(authForm.action, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(signup ? guestHeaders() : {}) },
+      body: JSON.stringify({ username, password }),
+      signal: AbortSignal.timeout?.(15000),
+    });
+    if (!response.ok) {
+      const message = response.status === 401 && signup
+        ? "Your guest session has changed. Reload before signing up."
+        : response.status >= 500
+        ? "Could not reach the server. Please try again."
+        : (await response.text()).trim();
+      return showAuthError(message);
+    }
+    if (signup) localStorage.removeItem(tokenKey);
+    setIdentity(await response.json());
+    localStorage.setItem(sessionChangeKey, String(Date.now()));
+    authDialog.close();
+    navigate("/profile");
+  } catch {
+    showAuthError("Could not connect. Check your connection and try again.");
+  } finally {
+    for (const control of authForm.elements) control.disabled = false;
+    authSubmit.textContent = signup ? "Sign up" : "Sign in";
+    if (authDialog.open) {
+      const field = signup ? authUsername : authPassword;
+      field.focus();
+      field.select();
+    }
+  }
+}
+
+async function endSession() {
+  signOut.disabled = true;
+  const error = document.getElementById("sign-out-error");
+  error.textContent = "";
+  try {
+    const response = await fetch("/api/signout", { method: "POST", signal: AbortSignal.timeout?.(15000) });
+    if (!response.ok) throw new Error();
+    clearProfile();
+    setIdentity({});
+    // Restore one shared guest before other tabs resume, so they all return
+    // to the same local history even on the first sign-out after signup.
+    try {
+      await restoreSession();
+    } catch {
+      location.replace("/");
+    }
+    localStorage.setItem(sessionChangeKey, String(Date.now()));
+    navigate("/", { replace: true });
+  } catch {
+    error.textContent = "Could not sign out. Please try again.";
+  } finally {
+    signOut.disabled = false;
+  }
 }
 
 function clearProfile() {
@@ -2072,13 +2261,23 @@ async function loadProfile() {
   profileStatus.textContent = more ? "Loading more games…" : "Loading profile…";
   try {
     const response = await fetch(path, {
-      headers: { Authorization: `Bearer ${state.token}` },
+      headers: guestHeaders(),
       signal: request.signal,
       cache: "no-store",
     });
     if (request.signal.aborted) return;
     if (response.status === 401) {
-      showProfileSessionError("Your session has expired. Retry to reconnect.");
+      showProfileSessionError("Could not verify your session. Retry to reconnect.");
+      if (state.username) {
+        try {
+          // Refresh the cookie once. Let the player retry if the profile
+          // endpoint still rejects a session the server considers valid.
+          await refreshSession();
+        } catch {
+          setIdentity({});
+          showProfileSessionError("Could not connect. Retry to restore your session.");
+        }
+      }
       return;
     }
     if (!response.ok) throw new Error("Profile request failed");

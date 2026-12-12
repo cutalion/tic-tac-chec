@@ -9,19 +9,15 @@ import (
 	"tic-tac-chec/internal/web/lobby"
 	"tic-tac-chec/internal/web/persistor"
 	"tic-tac-chec/internal/web/ws"
-
-	"github.com/coder/websocket"
 )
 
 func (a *API) CreateClient(w http.ResponseWriter, r *http.Request) {
 	client, err := a.clients.Create(r.Context())
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(clientResponse{Token: string(client.ID)})
+	writeClient(w, client, http.StatusCreated)
 }
 
 func (a *API) Me(w http.ResponseWriter, r *http.Request) {
@@ -30,9 +26,17 @@ func (a *API) Me(w http.ResponseWriter, r *http.Request) {
 		a.handleAuthError(w, err)
 		return
 	}
+	writeClient(w, client, http.StatusOK)
+}
+
+func writeClient(w http.ResponseWriter, client *clients.Client, status int) {
+	response := clientResponse{Username: client.Username}
+	if client.Username == "" {
+		response.Token = string(client.ID)
+	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(clientResponse{Token: string(client.ID)})
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(response)
 }
 
 func (a *API) CreateLobby(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +47,12 @@ func (a *API) CreateLobby(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) BotGame(w http.ResponseWriter, r *http.Request) {
+	// Guest integrations send explicit tokens. An ambient browser cookie
+	// must not let a different origin create a game on a player's behalf.
+	if _, fromCookie := requestToken(r); fromCookie && http.NewCrossOriginProtection().Check(r) != nil {
+		http.Error(w, "cross-origin request denied", http.StatusForbidden)
+		return
+	}
 	if len(a.bots) == 0 {
 		msg := "bot is not available"
 		if bots.UnavailableReason != "" {
@@ -86,16 +96,10 @@ func (a *API) BotGame(w http.ResponseWriter, r *http.Request) {
 	}{RoomID: entry.Room.ID})
 }
 
-func (a *API) Lobby(w http.ResponseWriter, r *http.Request) {
+func (a *API) Lobby(w http.ResponseWriter, r *http.Request, client *clients.Client) {
 	lobbyID := r.PathValue("id")
 	if lobbyID == "" {
 		http.Error(w, "lobbyId is required", http.StatusBadRequest)
-		return
-	}
-
-	client, err := a.authenticate(r)
-	if err != nil {
-		a.handleAuthError(w, err)
 		return
 	}
 
@@ -106,9 +110,7 @@ func (a *API) Lobby(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sock, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		OriginPatterns: a.allowedOrigins,
-	})
+	sock, err := a.acceptSocket(w, r, client)
 	if err != nil {
 		return
 	}
@@ -116,16 +118,8 @@ func (a *API) Lobby(w http.ResponseWriter, r *http.Request) {
 	ws.ServeLobby(r.Context(), sock, l, *client)
 }
 
-func (a *API) DefaultLobby(w http.ResponseWriter, r *http.Request) {
-	client, err := a.authenticate(r)
-	if err != nil {
-		a.handleAuthError(w, err)
-		return
-	}
-
-	sock, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		OriginPatterns: a.allowedOrigins,
-	})
+func (a *API) DefaultLobby(w http.ResponseWriter, r *http.Request, client *clients.Client) {
+	sock, err := a.acceptSocket(w, r, client)
 	if err != nil {
 		return
 	}
@@ -133,16 +127,10 @@ func (a *API) DefaultLobby(w http.ResponseWriter, r *http.Request) {
 	ws.ServeLobby(r.Context(), sock, a.lobbyRegistry.DefaultLobby(), *client)
 }
 
-func (a *API) Room(w http.ResponseWriter, r *http.Request) {
+func (a *API) Room(w http.ResponseWriter, r *http.Request, client *clients.Client) {
 	roomID := game.RoomID(r.PathValue("id"))
 	if roomID == "" {
 		http.Error(w, "roomId is required", http.StatusBadRequest)
-		return
-	}
-
-	client, err := a.authenticate(r)
-	if err != nil {
-		a.handleAuthError(w, err)
 		return
 	}
 
@@ -158,9 +146,7 @@ func (a *API) Room(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sock, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		OriginPatterns: a.allowedOrigins,
-	})
+	sock, err := a.acceptSocket(w, r, client)
 	if err != nil {
 		return
 	}
