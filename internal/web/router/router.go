@@ -19,6 +19,8 @@ func New(a *api.API, cfg config.Config) http.Handler {
 		r.Post("/lobbies", a.CreateLobby)
 		r.Post("/bot-game", a.BotGame)
 		r.Get("/me", a.Me)
+		r.Get("/profile", a.Profile)
+		r.Get("/profile/history", a.ProfileHistory)
 	})
 
 	r.Route("/ws", func(r chi.Router) {

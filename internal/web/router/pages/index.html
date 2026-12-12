@@ -122,6 +122,9 @@
         <div id="app">
             <h1><a href="/" class="title-link">Tic Tac Chec</a></h1>
             <div id="home-view" class="home-view hidden">
+                <a id="open-profile" href="/profile" aria-label="Open profile" title="Profile">
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></svg>
+                </a>
                 <div class="home-hero">
                     <div id="home-board" class="home-board" aria-hidden="true"></div>
                     <p class="home-slogan">Four in a row wins.</p>
@@ -158,6 +161,27 @@
                     </a>
                 </div>
             </div>
+            <section id="profile-view" class="profile-view hidden" aria-labelledby="profile-heading">
+                <header><h2 id="profile-heading" tabindex="-1">Me</h2><p id="profile-joined"></p></header>
+                <div id="profile-content" hidden>
+                    <section class="card">
+                        <h3>Game record</h3>
+                        <p id="profile-empty" hidden>No finished games yet.</p>
+                        <dl class="profile-counts" id="profile-counts"></dl>
+                    </section>
+                    <section class="card">
+                        <h3>Games played</h3>
+                        <dl class="profile-breakdown" id="profile-breakdown"></dl>
+                    </section>
+                    <section class="card">
+                        <h3>Recent games</h3>
+                        <p id="profile-no-history" hidden>No game history yet.</p>
+                        <ol id="profile-history"></ol>
+                    </section>
+                </div>
+                <p id="profile-status" role="status"></p>
+                <button type="button" class="secondary-action" id="profile-action" hidden>Retry</button>
+            </section>
             <div id="rules-view" class="rules-view hidden">
                 <div class="rules-card">
                     <p class="win-condition">First color with four pieces in a row wins.</p>

@@ -19,6 +19,7 @@ func registerStaticRoutes(mux *chi.Mux, cfg config.Config) {
 
 	mux.HandleFunc("GET /", indexPage(cfg))
 	mux.HandleFunc("GET /rules", indexPage(cfg))
+	mux.HandleFunc("GET /profile", indexPage(cfg))
 	mux.HandleFunc("GET /lobby", indexPage(cfg))
 	mux.HandleFunc("GET /lobby/{id}", indexPage(cfg))
 	mux.HandleFunc("GET /room/{id}", indexPage(cfg))

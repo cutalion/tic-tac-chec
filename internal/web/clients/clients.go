@@ -3,12 +3,15 @@ package clients
 import (
 	"context"
 	"log/slog"
+	"time"
+
 	store "tic-tac-chec/internal/web/persistence/sqlite"
 )
 
 type Client struct {
-	ID       ClientID
-	PlayerID string
+	ID        ClientID
+	PlayerID  string
+	CreatedAt time.Time
 }
 
 type ClientID string
@@ -39,7 +42,7 @@ func (s *clientService) Create(ctx context.Context) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{ID: ClientID(user.ID), PlayerID: user.PlayerID}, nil
+	return &Client{ID: ClientID(user.ID), PlayerID: user.PlayerID, CreatedAt: user.CreatedAt}, nil
 }
 
 func (s *clientService) Lookup(ctx context.Context, id ClientID) (*Client, error) {
@@ -47,5 +50,5 @@ func (s *clientService) Lookup(ctx context.Context, id ClientID) (*Client, error
 	if err != nil {
 		return nil, err
 	}
-	return &Client{ID: ClientID(user.ID), PlayerID: user.PlayerID}, nil
+	return &Client{ID: ClientID(user.ID), PlayerID: user.PlayerID, CreatedAt: user.CreatedAt}, nil
 }

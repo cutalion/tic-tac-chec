@@ -14,6 +14,7 @@ import (
 func registerStaticRoutes(mux *chi.Mux, cfg config.Config) {
 	mux.Handle("GET /", indexHandler(cfg))
 	mux.Handle("GET /rules", indexHandler(cfg))
+	mux.Handle("GET /profile", indexHandler(cfg))
 	mux.Handle("GET /lobby", indexHandler(cfg))
 	mux.Handle("GET /lobby/{id}", indexHandler(cfg))
 	mux.Handle("GET /room/{id}", indexHandler(cfg))

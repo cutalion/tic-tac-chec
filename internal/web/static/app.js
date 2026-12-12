@@ -98,6 +98,15 @@ const overlay = document.getElementById("overlay");
 const exitBtn = document.getElementById("exit-btn");
 const themeToggle = document.getElementById("theme-toggle");
 const homeView = document.getElementById("home-view");
+const profileView = document.getElementById("profile-view");
+const profileContent = document.getElementById("profile-content");
+const profileJoined = document.getElementById("profile-joined");
+const profileHistory = document.getElementById("profile-history");
+const profileStatus = document.getElementById("profile-status");
+const profileAction = document.getElementById("profile-action");
+let profileRequest = null;
+let profileCursor = null;
+let profileNeedsSession = false;
 const rulesView = document.getElementById("rules-view");
 const openRulesBtn = document.getElementById("open-rules-btn");
 const homeBoardEl = document.getElementById("home-board");
@@ -245,6 +254,10 @@ document.addEventListener("DOMContentLoaded", () => {
     console.error("init failed", error);
     state.phase = "connectionLost";
     state.error = error.message;
+    if (location.pathname === "/profile") {
+      detectRoute();
+      showProfileSessionError("Could not connect. Retry to restore your session.");
+    }
     render();
   });
 });
@@ -420,8 +433,8 @@ function detectRoute() {
     return;
   }
 
-  if (location.pathname === "/rules") {
-    state.route = "rules";
+  if (location.pathname === "/rules" || location.pathname === "/profile") {
+    state.route = location.pathname.slice(1);
     state.lobbyId = null;
     state.lobbyShareStatus = null;
     state.roomId = null;
@@ -435,6 +448,8 @@ function detectRoute() {
 }
 
 function syncRoute() {
+  const leavingProfile = state.route === "profile";
+  if (leavingProfile) clearProfile();
   detectRoute();
 
   if (state.route === "room") {
@@ -452,6 +467,13 @@ function syncRoute() {
   state.error = null;
   state.phase = "idle";
   render();
+  if (state.route === "profile") {
+    document.getElementById("profile-heading").focus();
+    if (state.token) loadProfile();
+    else showProfileSessionError("Retry to restore your session.");
+  } else if (leavingProfile && state.route === "home") {
+    document.getElementById("open-profile").focus();
+  }
 }
 
 async function ensureClientToken() {
@@ -515,7 +537,9 @@ async function tokenIsValid(token) {
   const response = await fetch("/api/me", {
     headers: { Authorization: `Bearer ${token}` },
   });
-  return response.ok;
+  if (response.status === 401 || response.status === 403) return false;
+  if (!response.ok) throw new Error("could not validate client token");
+  return true;
 }
 
 function connectLobby() {
@@ -760,7 +784,9 @@ function renderRoute() {
   const showHome = state.route === "home";
   const showRules = state.route === "rules";
   const showLobby = state.route === "lobby";
-  const hideGame = showHome || showRules;
+  const showProfile = state.route === "profile";
+  const hideGame = showHome || showRules || showProfile;
+  profileView.classList.toggle("hidden", !showProfile);
   homeView.classList.toggle("hidden", !showHome);
   rulesView.classList.toggle("hidden", !showRules);
   inviteStatus.textContent = showHome ? inviteStatus.textContent : "";
@@ -798,7 +824,7 @@ function renderInstallCTA() {
 }
 
 function renderOverlay() {
-  if (state.route === "home" || state.route === "rules") {
+  if (state.route !== "room" && state.route !== "lobby") {
     hideOverlay();
     return;
   }
@@ -1991,6 +2017,15 @@ function bindExit() {
   playBotBtn.addEventListener("click", () => {
     startBotGame();
   });
+  document.getElementById("open-profile").addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate("/profile");
+  });
+  profileAction.addEventListener("click", () => {
+    if (profileNeedsSession) location.reload();
+    else loadProfile();
+  });
   openRulesBtn.addEventListener("click", (event) => {
     event.preventDefault();
     navigateToRules();
@@ -2000,4 +2035,128 @@ function bindExit() {
     disconnectSocket();
     navigateToHome();
   });
+}
+
+function clearProfile() {
+  profileRequest?.abort();
+  profileRequest = null;
+  profileCursor = null;
+  profileNeedsSession = false;
+  profileJoined.textContent = "";
+  profileHistory.replaceChildren();
+  document.getElementById("profile-counts").replaceChildren();
+  document.getElementById("profile-breakdown").replaceChildren();
+  profileContent.hidden = true;
+  profileAction.hidden = true;
+  profileStatus.textContent = "";
+}
+
+function showProfileSessionError(message) {
+  clearProfile();
+  profileNeedsSession = true;
+  profileStatus.textContent = message;
+  profileAction.textContent = "Retry";
+  profileAction.disabled = false;
+  profileAction.hidden = false;
+}
+
+async function loadProfile() {
+  if (profileRequest) return;
+  const request = new AbortController();
+  profileRequest = request;
+  const more = profileCursor !== null;
+  const path = more
+    ? "/api/profile/history?" + new URLSearchParams({ cursor: profileCursor })
+    : "/api/profile";
+  profileAction.disabled = true;
+  profileStatus.textContent = more ? "Loading more games…" : "Loading profile…";
+  try {
+    const response = await fetch(path, {
+      headers: { Authorization: `Bearer ${state.token}` },
+      signal: request.signal,
+      cache: "no-store",
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 401) {
+      showProfileSessionError("Your session has expired. Retry to reconnect.");
+      return;
+    }
+    if (!response.ok) throw new Error("Profile request failed");
+    const data = await response.json();
+    if (request.signal.aborted) return;
+    const page = more ? data : data.history;
+    if (!more) renderProfileSummary(data);
+    for (const game of page.items) appendProfileGame(game);
+    profileCursor = page.nextCursor;
+    profileAction.textContent = "Load more";
+    profileAction.hidden = !page.hasMore;
+    profileStatus.textContent = more
+      ? `${profileHistory.children.length} games shown.`
+      : "";
+  } catch (error) {
+    if (request.signal.aborted) return;
+    profileStatus.textContent = more ? "Could not load more games." : "Could not load your profile.";
+    profileAction.textContent = "Retry";
+    profileAction.hidden = false;
+  } finally {
+    if (profileRequest === request) {
+      profileRequest = null;
+      profileAction.disabled = false;
+    }
+  }
+}
+
+function renderProfileSummary({ createdAt, summary, history }) {
+  profileJoined.textContent = "Joined " + new Date(createdAt).toLocaleDateString(undefined, { dateStyle: "long" });
+  renderProfileCounts("profile-counts", [
+    ["Finished", summary.finishedGames], ["Wins", summary.wins],
+    ["Losses", summary.losses], ["Draws", summary.draws],
+    ["Win rate", summary.winRate.toLocaleString(undefined, { style: "percent", maximumFractionDigits: 1 })],
+  ]);
+  const breakdown = [
+    ["As White", summary.asWhite.finished], ["As Black", summary.asBlack.finished],
+    ["Vs people", summary.vsHuman.finished], ["Vs bots", summary.vsBot.finished],
+  ];
+  for (const difficulty of DIFFICULTIES) {
+    const label = difficultyButtons.find((btn) => btn.dataset.difficulty === difficulty).textContent;
+    breakdown.push([`Vs ${label} bot`, summary.vsBotByDifficulty[difficulty].finished]);
+  }
+  renderProfileCounts("profile-breakdown", breakdown);
+  document.getElementById("profile-empty").hidden = summary.finishedGames > 0;
+  document.getElementById("profile-no-history").hidden = history.items.length > 0;
+  profileContent.hidden = false;
+}
+
+function renderProfileCounts(id, counts) {
+  const list = document.getElementById(id);
+  list.replaceChildren();
+  for (const [name, count] of counts) {
+    const group = document.createElement("div");
+    const term = document.createElement("dt");
+    term.textContent = name;
+    const value = document.createElement("dd");
+    value.textContent = count;
+    group.append(term, value);
+    list.append(group);
+  }
+}
+
+function appendProfileGame(game) {
+  const row = document.createElement("li");
+  const result = document.createElement("span");
+  result.className = "chip " + (game.result === "loss" ? "lose" : game.result);
+  result.textContent = { win: "Win", loss: "Loss", draw: "Draw" }[game.result];
+  const detail = document.createElement("span");
+  detail.className = "profile-history-detail";
+  const side = game.side === "white" ? "White" : "Black";
+  const opponent = game.opponent.kind === "human" ? "Human" : game.opponent.label + " bot";
+  detail.textContent = `${side} · ${opponent}`;
+  const time = document.createElement("time");
+  time.dateTime = game.endedAt;
+  time.textContent = new Date(game.endedAt).toLocaleString(undefined, {
+    dateStyle: "medium", timeStyle: "short",
+  });
+  detail.append(time);
+  row.append(result, detail);
+  profileHistory.append(row);
 }
