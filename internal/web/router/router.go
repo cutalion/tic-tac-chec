@@ -21,6 +21,7 @@ func New(a *api.API, cfg config.Config) http.Handler {
 			r.Post("/session", a.ResumeSession)
 			r.Post("/signup", a.SignUp)
 			r.Post("/signin", a.SignIn)
+			r.Post("/change-password", a.ChangePassword)
 			r.Post("/signout", a.SignOut)
 		})
 		r.Post("/clients", a.CreateClient)

@@ -59,12 +59,69 @@ func (s *UserStore) Register(ctx context.Context, account Account, session Sessi
 
 const insertSessionSQL = `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)`
 
-func (s *UserStore) CreateSession(ctx context.Context, userID string, session Session) error {
+func (s *UserStore) CreateSession(ctx context.Context, account Account, session Session) error {
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at <= unixepoch()"); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, insertSessionSQL, session.TokenHash[:], userID, session.ExpiresAt.Unix())
+	// A password change may have committed while we verified the hash.
+	var id string
+	err := s.db.QueryRowContext(ctx, `
+		INSERT INTO sessions (token_hash, user_id, expires_at)
+		SELECT ?, user_id, ? FROM accounts WHERE user_id = ? AND password_hash = ?
+		RETURNING user_id`, session.TokenHash[:], session.ExpiresAt.Unix(), account.UserID, account.PasswordHash).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
 	return err
+}
+
+// ChangePassword checks that the verified credentials and session are still
+// current, then replaces all sessions with one for the requesting browser.
+func (s *UserStore) ChangePassword(ctx context.Context, account Account, current [32]byte, newHash string, session Session) ([][32]byte, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var id string
+	err = tx.QueryRowContext(ctx, `
+		UPDATE accounts SET password_hash = ?
+		WHERE user_id = ? AND password_hash = ?
+		  AND user_id = (SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > unixepoch())
+		RETURNING user_id`, newHash, account.UserID, account.PasswordHash, current[:]).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := tx.QueryContext(ctx, "DELETE FROM sessions WHERE user_id = ? RETURNING token_hash", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var revoked [][32]byte
+	for rows.Next() {
+		var hash []byte
+		if err := rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		if len(hash) == len(current) {
+			revoked = append(revoked, [32]byte(hash))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, insertSessionSQL, session.TokenHash[:], id, session.ExpiresAt.Unix()); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return revoked, nil
 }
 
 func (s *UserStore) BySession(ctx context.Context, hash [32]byte) (User, time.Time, error) {

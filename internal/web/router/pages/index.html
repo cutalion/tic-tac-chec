@@ -173,7 +173,11 @@
                 <header>
                     <h2 id="profile-heading" class="ph-no-capture ph-mask" tabindex="-1">Me</h2>
                     <p id="profile-joined"></p>
-                    <button type="button" class="text-action" id="sign-out" hidden>Sign out</button>
+                    <div id="profile-actions" hidden>
+                        <button type="button" class="text-action" data-auth="change-password">Change password</button>
+                        <button type="button" class="text-action" id="sign-out">Sign out</button>
+                    </div>
+                    <p id="password-status" role="status"></p>
                     <p id="sign-out-error" role="alert"></p>
                 </header>
                 <section class="card" id="profile-guest" hidden>
@@ -236,21 +240,29 @@
                     <label for="auth-username">Username</label>
                     <input id="auth-username" type="text" name="username" autocomplete="username" autocapitalize="none"
                         autocorrect="off" spellcheck="false" aria-describedby="username-hint" aria-errormessage="auth-error" required autofocus />
-                    <p id="username-hint" hidden>3–24 characters (A–Z, a–z, 0–9 or _).</p>
+                    <p id="username-hint" hidden>3–24 letters or digits. Use _ only in the middle.</p>
+                </div>
+                <div class="auth-field" hidden>
+                    <label for="auth-current-password">Current password</label>
+                    <div class="password-field">
+                        <input id="auth-current-password" type="password" name="currentPassword" autocomplete="current-password"
+                            autocapitalize="none" autocorrect="off" spellcheck="false" aria-errormessage="auth-error" minlength="8" required disabled />
+                    </div>
                 </div>
                 <div class="auth-field">
                     <label for="auth-password">Password</label>
                     <div class="password-field">
                         <input id="auth-password" type="password" name="password" autocomplete="current-password"
-                            autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="password-hint" aria-errormessage="auth-error" required />
-                        <button type="button" id="show-password" class="auth-icon" aria-label="Show password">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-                                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>
-                                <path id="eye-slash" d="M3 3l18 18"/>
-                            </svg>
-                        </button>
+                            autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="password-hint" aria-errormessage="auth-error" minlength="8" required />
                     </div>
-                    <p id="password-hint" hidden>15–128 characters. You can’t reset it.</p>
+                    <p id="password-hint" hidden>8–128 characters. <span>No recovery option.</span></p>
+                </div>
+                <div class="auth-field" hidden>
+                    <label for="auth-confirm-password">Confirm password</label>
+                    <div class="password-field">
+                        <input id="auth-confirm-password" type="password" name="passwordConfirmation" autocomplete="new-password"
+                            autocapitalize="none" autocorrect="off" spellcheck="false" aria-errormessage="auth-error" minlength="8" required disabled />
+                    </div>
                 </div>
                 <p id="auth-error" role="alert"></p>
                 <button type="submit" id="auth-submit" class="primary-action">Sign in</button>
@@ -260,6 +272,15 @@
                 </div>
             </form>
         </dialog>
+
+        <template id="password-toggle">
+            <button type="button" class="auth-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>
+                    <path class="eye-slash" d="M3 3l18 18"/>
+                </svg>
+            </button>
+        </template>
 
         <script>
             window.__reactionEmojis = __REACTION_EMOJIS__;

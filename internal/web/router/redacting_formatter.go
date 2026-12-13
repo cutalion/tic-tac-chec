@@ -38,7 +38,7 @@ func redactURI(uri string) string {
 
 	for key := range q {
 		switch strings.ToLower(key) {
-		case "token", "password", "username":
+		case "token", "password", "username", "currentpassword", "newpassword", "passwordconfirmation":
 			q.Set(key, "[FILTERED]")
 			changed = true
 		}

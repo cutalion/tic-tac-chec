@@ -39,19 +39,20 @@ GET /api/me?token=<client-id>
 
 ### Password accounts
 
-For signup and sign-in, send `Content-Type: application/json` and a JSON body with `username` and `password` over HTTPS. Usernames are case-insensitive and accept 3–24 ASCII letters, digits or underscores. Passwords accept 15–128 Unicode characters. Spaces count and passwords are case-sensitive.
+Send credentials over HTTPS in a JSON body with `Content-Type: application/json`. Usernames are case-insensitive and accept 3–24 ASCII letters, digits or underscores. The first and last characters must be letters or digits. Passwords must contain 8–128 Unicode code points after NFC normalization. They are case-sensitive. Spaces count, but a password cannot consist entirely of whitespace. The confirmation must match after normalization.
 
 | Request | Behavior |
 | --- | --- |
 | `POST /api/session` | Resume the browser cookie or, if absent or expired, the supplied guest bearer token. With neither, create a new guest and return 201. |
-| `POST /api/signup` | Send the guest bearer token to upgrade that player in place. Returns 201, invalidates the guest token and keeps the player's games. |
-| `POST /api/signin` | Authenticate with the password. Returns 200 and starts an independent session on this device. |
+| `POST /api/signup` | Send the guest bearer token and a body with `username`, `password` and `passwordConfirmation`. Returns 201, invalidates the guest token and keeps the player's games. |
+| `POST /api/signin` | Send `username` and `password`. Returns 200 and starts an independent session on this device. |
+| `POST /api/change-password` | Use the account cookie and send `currentPassword`, `newPassword` and `passwordConfirmation` for the new password. Returns 204 with a fresh session cookie, revokes all previous sessions and disconnects their sockets. |
 | `GET /api/me` | Return the current identity or 401 if the credentials are invalid. |
 | `POST /api/signout` | Revoke the current cookie, disconnect its sockets and clear the cookie. Returns 204. |
 
 Signed-in responses identify the player as `{"username":"EndGame"}`. The browser sends the HttpOnly session cookie on same-origin requests and WebSocket handshakes. Sessions expire after 30 days. Omit guest headers and the `token` query parameter in the game examples below when using a cookie.
 
-Malformed credentials return 400, wrong credentials return 401, and an unavailable username returns 409. A 429 response includes `Retry-After` in seconds. Sign out before switching accounts.
+Malformed credentials and mismatched confirmations return 400. A failed sign-in or expired session returns 401. An incorrect current password on a password change returns 403. An unavailable username returns 409. A 429 response includes `Retry-After` in seconds. Sign out before switching accounts.
 
 If the same player opens the same lobby or room on another device, the previous socket closes with code `4001`. Stop reconnecting that socket so the new device can play.
 

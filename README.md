@@ -25,9 +25,11 @@ Every step here was something I didn't know how to do before.
 
 Play as a guest against a bot or invite a friend with a link. No installation or account required.
 
-Choose **Sign up** on the home screen or your profile to keep your games, stats and original join date across devices. Use a username and a password of 15–128 characters. Save both in a password manager. The game has no email or password recovery.
+Choose **Sign up** on the home screen or your profile to keep your games, stats and original join date across devices. Use 3–24 letters (A–Z, a–z), digits or underscores for your username. Start and end with a letter or digit. Enter your password twice. It must be 8–128 characters long. Save your credentials in a password manager. The game has no email or password recovery.
 
 **Sign in** opens your existing record. Any guest games on that browser stay separate and return when you **Sign out** from your profile. Other devices stay signed in.
+
+To change your password, open **Profile → Change password**, enter your current password and type the new one twice. Saving keeps this browser signed in and signs you out on other devices.
 
 <p align="center">
   <a href="https://ttc.ctln.pw"><img src="web-gameplay.gif" width="50%" alt="Gameplay demo" /></a>

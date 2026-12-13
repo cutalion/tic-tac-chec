@@ -52,7 +52,7 @@ func passwordClientIP(r *http.Request) string {
 	return peer.Addr().String()
 }
 
-func (a *API) beginPasswordAttempt(w http.ResponseWriter, r *http.Request, username string) bool {
+func (a *API) requireSignedOut(w http.ResponseWriter, r *http.Request) bool {
 	if _, err := a.lookup(r, cookieToken(r), true); !errors.Is(err, ErrUnauthorized) {
 		if err != nil {
 			a.handleAuthError(w, err)
@@ -61,6 +61,10 @@ func (a *API) beginPasswordAttempt(w http.ResponseWriter, r *http.Request, usern
 		}
 		return false
 	}
+	return true
+}
+
+func (a *API) beginPasswordAttempt(w http.ResponseWriter, r *http.Request, username string) bool {
 	if !a.attempts.allow(time.Now(), passwordClientIP(r), username) {
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, "Too many attempts. Try again in a minute.", http.StatusTooManyRequests)

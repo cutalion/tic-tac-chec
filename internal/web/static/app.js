@@ -111,11 +111,15 @@ const profileAction = document.getElementById("profile-action");
 const authDialog = document.getElementById("auth-dialog");
 const authForm = document.getElementById("auth-form");
 const authUsername = document.getElementById("auth-username");
+const authCurrentPassword = document.getElementById("auth-current-password");
 const authPassword = document.getElementById("auth-password");
+const authConfirmation = document.getElementById("auth-confirm-password");
+const passwordFields = [authCurrentPassword, authPassword, authConfirmation];
 const authError = document.getElementById("auth-error");
 const authSubmit = document.getElementById("auth-submit");
 const authSwitch = document.getElementById("auth-switch");
-const showPassword = document.getElementById("show-password");
+const profileActions = document.getElementById("profile-actions");
+const passwordStatus = document.getElementById("password-status");
 const signOut = document.getElementById("sign-out");
 let profileRequest = null;
 let profileCursor = null;
@@ -2058,19 +2062,28 @@ function setIdentity({ token = null, username = null }) {
   document.querySelector("#open-profile svg").classList.toggle("hidden", !!username);
   profileHeading.textContent = username || "Me";
   document.getElementById("profile-guest").hidden = !token;
-  signOut.hidden = !username;
+  profileActions.hidden = !username;
+  passwordStatus.textContent = "";
   document.getElementById("sign-out-error").textContent = "";
 }
 
 function bindAccount() {
   document.querySelector(".auth-piece .piece-glyph").innerHTML = PIECE_SVGS.knight;
+  const toggle = document.getElementById("password-toggle").content.firstElementChild;
+  for (const field of passwordFields) {
+    const button = toggle.cloneNode(true);
+    button.setAttribute("aria-controls", field.id);
+    button.addEventListener("click", () => revealPassword(field, field.type === "password"));
+    field.after(button);
+  }
   for (const button of document.querySelectorAll("[data-auth]")) {
     button.addEventListener("click", () => openAuth(button.dataset.auth));
   }
   document.getElementById("auth-close").addEventListener("click", () => authDialog.close());
   authDialog.addEventListener("close", () => {
+    if (authDialog.open) return;
     authForm.reset();
-    revealPassword(false);
+    for (const field of passwordFields) revealPassword(field, false);
     clearAuthError();
   });
   authDialog.addEventListener("cancel", (event) => {
@@ -2083,7 +2096,6 @@ function bindAccount() {
     setAuthMode(authForm.dataset.mode === "signup" ? "signin" : "signup");
     authUsername.focus();
   });
-  showPassword.addEventListener("click", () => revealPassword(authPassword.type === "password"));
   authForm.addEventListener("input", clearAuthError);
   authForm.addEventListener("submit", submitAccount);
   signOut.addEventListener("click", endSession);
@@ -2102,40 +2114,86 @@ function bindAccount() {
 }
 
 function openAuth(mode) {
+  passwordStatus.textContent = "";
+  document.getElementById("sign-out-error").textContent = "";
+  authForm.reset();
   setAuthMode(mode);
   authDialog.showModal();
   authDialog.scrollTop = 0;
 }
 
+const authModes = {
+  signin: {
+    heading: "Sign in",
+    description: "Your guest games will stay on this device.",
+    submit: "Sign in",
+    pending: "Signing in…",
+  },
+  signup: {
+    heading: "Create account",
+    description: "Keep your games and stats in sync.",
+    submit: "Sign up",
+    pending: "Creating account…",
+  },
+  "change-password": {
+    heading: "Change password",
+    description: "You’ll be signed out on other devices.",
+    submit: "Save password",
+    pending: "Saving password…",
+  },
+};
+
 function setAuthMode(mode) {
   const signup = mode === "signup";
+  const changing = mode === "change-password";
+  const signingIn = mode === "signin";
   authForm.dataset.mode = mode;
   authForm.action = "/api/" + mode;
-  authSubmit.textContent = signup ? "Sign up" : "Sign in";
-  document.getElementById("auth-heading").textContent = signup ? "Create account" : "Sign in";
-  document.getElementById("auth-description").textContent = signup
-    ? "Keep your games and stats across devices."
-    : "Your guest games will stay on this device.";
+  document.getElementById("auth-heading").textContent = authModes[mode].heading;
+  document.getElementById("auth-description").textContent = authModes[mode].description;
+  authUsername.closest(".auth-field").hidden = changing;
+  authUsername.autofocus = !changing;
+  if (changing) authUsername.value = state.username;
+  authCurrentPassword.closest(".auth-field").hidden = !changing;
+  authCurrentPassword.autofocus = changing;
+  authConfirmation.closest(".auth-field").hidden = signingIn;
+  authPassword.labels[0].textContent = changing ? "New password" : "Password";
+  authConfirmation.labels[0].textContent = changing ? "Confirm new password" : "Confirm password";
+  authPassword.name = changing ? "newPassword" : "password";
+  authPassword.autocomplete = signingIn ? "current-password" : "new-password";
   document.getElementById("username-hint").hidden = !signup;
-  document.getElementById("password-hint").hidden = !signup;
-  authPassword.autocomplete = signup ? "new-password" : "current-password";
-  authPassword.value = "";
-  revealPassword(false);
+  const hint = document.getElementById("password-hint");
+  hint.hidden = signingIn;
+  hint.querySelector("span").hidden = !signup;
+  for (const field of passwordFields) {
+    field.value = "";
+    revealPassword(field, false);
+  }
+  authSwitch.closest(".auth-footer").hidden = changing;
   document.getElementById("auth-question").textContent = signup ? "Already have an account?" : "New here?";
   authSwitch.textContent = signup ? "Sign in" : "Sign up";
+  setAuthBusy(false);
   clearAuthError();
 }
 
-function revealPassword(visible) {
-  authPassword.type = visible ? "text" : "password";
-  showPassword.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+function setAuthBusy(busy) {
+  for (const control of authForm.elements) {
+    control.disabled = busy || !!control.closest("[hidden]");
+  }
+  const mode = authModes[authForm.dataset.mode];
+  authSubmit.textContent = busy ? mode.pending : mode.submit;
+}
+
+function revealPassword(field, visible) {
+  field.type = visible ? "text" : "password";
+  const name = field === authConfirmation ? "confirmation" : field.labels[0].textContent.toLowerCase();
+  field.nextElementSibling.setAttribute("aria-label", (visible ? "Hide " : "Show ") + name);
 }
 
 function clearAuthError() {
   authError.textContent = "";
   if (authError.parentElement !== authForm) authSubmit.before(authError);
-  authUsername.removeAttribute("aria-invalid");
-  authPassword.removeAttribute("aria-invalid");
+  authForm.querySelector("[aria-invalid]")?.removeAttribute("aria-invalid");
 }
 
 function showAuthError(message, field) {
@@ -2152,36 +2210,60 @@ async function submitAccount(event) {
   event.preventDefault();
   if (authSubmit.disabled) return;
   clearAuthError();
-  const signup = authForm.dataset.mode === "signup";
-  const username = authUsername.value.trim();
-  const password = authPassword.value;
-  if (!/^[a-zA-Z0-9_]{3,24}$/.test(username)) {
-    return showAuthError("Use 3–24 characters for your username. Choose A–Z, a–z, 0–9 or _.", authUsername);
+  const mode = authForm.dataset.mode;
+  const signup = mode === "signup";
+  const changing = mode === "change-password";
+  const details = Object.fromEntries(new FormData(authForm));
+  if (!changing) {
+    details.username = details.username.trim();
+    if (!/^[a-zA-Z0-9_]{3,24}$/.test(details.username)) {
+      return showAuthError("Use 3–24 letters (A–Z), digits or underscores.", authUsername);
+    }
+    if (details.username.startsWith("_") || details.username.endsWith("_")) {
+      return showAuthError("Start and end with a letter or digit.", authUsername);
+    }
   }
-  const length = [...password.normalize()].length;
-  if (!password) return showAuthError("Enter your password.", authPassword);
-  if (length > 128) return showAuthError("Use at most 128 characters.", authPassword);
-  if (signup && length < 15) return showAuthError("Enter at least 15 characters.", authPassword);
-  if (signup && !password.trim()) return showAuthError("Use more than just spaces.", authPassword);
+  for (const field of [authCurrentPassword, authPassword]) {
+    if (field.disabled) continue;
+    const length = [...field.value.normalize()].length;
+    if (!length) return showAuthError("Enter your " + field.labels[0].textContent.toLowerCase() + ".", field);
+    if (length < 8) return showAuthError("Enter at least 8 characters.", field);
+    if (length > 128) return showAuthError("Use at most 128 characters.", field);
+    if (!field.value.trim()) return showAuthError("Use more than just spaces.", field);
+  }
+  if (!authConfirmation.disabled) {
+    if (!authConfirmation.value) return showAuthError("Confirm your password.", authConfirmation);
+    if (authPassword.value.normalize() !== authConfirmation.value.normalize()) {
+      return showAuthError("Passwords do not match.", authConfirmation);
+    }
+  }
   if (!navigator.cookieEnabled) return showAuthError("Enable cookies to sign in on this device.");
 
-  revealPassword(false);
-  authSubmit.textContent = signup ? "Creating account…" : "Signing in…";
-  for (const control of authForm.elements) control.disabled = true;
+  for (const field of passwordFields) revealPassword(field, false);
+  setAuthBusy(true);
   try {
     const response = await fetch(authForm.action, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(signup ? guestHeaders() : {}) },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify(details),
       signal: AbortSignal.timeout?.(15000),
     });
     if (!response.ok) {
+      if (changing && response.status === 401) {
+        if (await refreshSession()) showAuthError("Could not verify your session. Please try again.");
+        return;
+      }
       const message = response.status === 401 && signup
         ? "Your guest session has changed. Reload before signing up."
         : response.status >= 500
         ? "Could not reach the server. Please try again."
         : (await response.text()).trim();
-      return showAuthError(message);
+      return showAuthError(message, changing && response.status === 403 ? authCurrentPassword : null);
+    }
+    if (changing) {
+      authDialog.close();
+      passwordStatus.textContent = "Password changed.";
+      return;
     }
     if (signup) localStorage.removeItem(tokenKey);
     setIdentity(await response.json());
@@ -2191,10 +2273,9 @@ async function submitAccount(event) {
   } catch {
     showAuthError("Could not connect. Check your connection and try again.");
   } finally {
-    for (const control of authForm.elements) control.disabled = false;
-    authSubmit.textContent = signup ? "Sign up" : "Sign in";
-    if (authDialog.open) {
-      const field = signup ? authUsername : authPassword;
+    setAuthBusy(false);
+    if (authDialog.open && authForm.dataset.mode === mode) {
+      const field = signup ? authUsername : changing ? authCurrentPassword : authPassword;
       field.focus();
       field.select();
     }
@@ -2202,7 +2283,8 @@ async function submitAccount(event) {
 }
 
 async function endSession() {
-  signOut.disabled = true;
+  for (const button of profileActions.querySelectorAll("button")) button.disabled = true;
+  passwordStatus.textContent = "";
   const error = document.getElementById("sign-out-error");
   error.textContent = "";
   try {
@@ -2222,7 +2304,7 @@ async function endSession() {
   } catch {
     error.textContent = "Could not sign out. Please try again.";
   } finally {
-    signOut.disabled = false;
+    for (const button of profileActions.querySelectorAll("button")) button.disabled = false;
   }
 }
 
@@ -2232,6 +2314,7 @@ function clearProfile() {
   profileCursor = null;
   profileNeedsSession = false;
   profileJoined.textContent = "";
+  passwordStatus.textContent = "";
   profileHistory.replaceChildren();
   document.getElementById("profile-counts").replaceChildren();
   document.getElementById("profile-breakdown").replaceChildren();

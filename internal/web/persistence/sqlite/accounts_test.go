@@ -77,11 +77,47 @@ func TestAccountsSurviveReopenAndEnforceSessionExpiry(t *testing.T) {
 	require.Equal(t, guest.PlayerID, member.PlayerID)
 	require.Equal(t, session.ExpiresAt.Unix(), expiry.Unix())
 	expired := store.Session{TokenHash: sha256.Sum256([]byte("expired")), ExpiresAt: time.Now().Add(-time.Second)}
-	require.NoError(t, users.CreateSession(ctx, guest.ID, expired))
+	require.NoError(t, users.CreateSession(ctx, account, expired))
 	_, _, err = users.BySession(ctx, expired.TokenHash)
 	require.ErrorIs(t, err, store.ErrNotFound)
 	require.NoError(t, users.DeleteSession(ctx, session.TokenHash))
 	_, _, err = users.BySession(ctx, session.TokenHash)
+	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+func TestPasswordChangeIsAtomic(t *testing.T) {
+	ctx := t.Context()
+	users := newTestStore(t).Users()
+	guest, err := users.Create(ctx)
+	require.NoError(t, err)
+	account := store.Account{UserID: guest.ID, Username: "Knight", PasswordHash: "original"}
+	session := store.Session{TokenHash: sha256.Sum256([]byte("login")), ExpiresAt: time.Now().Add(time.Hour)}
+	require.NoError(t, users.Register(ctx, account, session))
+	other, err := users.Create(ctx)
+	require.NoError(t, err)
+	otherSession := store.Session{TokenHash: sha256.Sum256([]byte("other")), ExpiresAt: session.ExpiresAt}
+	require.NoError(t, users.Register(ctx, store.Account{UserID: other.ID, Username: "Rook", PasswordHash: "original"}, otherSession))
+
+	// A session from a different account cannot authorize this change. An
+	// insert that collides with it must roll back both the hash and logout.
+	fresh := store.Session{TokenHash: sha256.Sum256([]byte("fresh")), ExpiresAt: session.ExpiresAt}
+	_, err = users.ChangePassword(ctx, account, otherSession.TokenHash, "changed", fresh)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = users.ChangePassword(ctx, account, session.TokenHash, "changed", otherSession)
+	require.Error(t, err)
+	found, err := users.Account(ctx, account.Username)
+	require.NoError(t, err)
+	require.Equal(t, account, found)
+
+	revoked, err := users.ChangePassword(ctx, account, session.TokenHash, "changed", fresh)
+	require.NoError(t, err)
+	require.Equal(t, [][32]byte{session.TokenHash}, revoked)
+	_, _, err = users.BySession(ctx, otherSession.TokenHash)
+	require.NoError(t, err)
+	// A sign-in that verified the previous hash concurrently must not
+	// recreate an old session after the password change commits.
+	require.ErrorIs(t, users.CreateSession(ctx, account, session), store.ErrNotFound)
+	_, err = users.ChangePassword(ctx, account, fresh.TokenHash, "stale", session)
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
 

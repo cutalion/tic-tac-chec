@@ -21,6 +21,8 @@ import (
 )
 
 const credentials = `{"username":"EndGame","password":"a quiet move on d4"}`
+const registration = `{"username":"EndGame","password":"a quiet move on d4","passwordConfirmation":"a quiet move on d4"}`
+const changePassword = `{"currentPassword":"a quiet move on d4","newPassword":"NextMove","passwordConfirmation":"NextMove"}`
 
 func accountRequest(t *testing.T, handler http.Handler, path, body, guest string, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
 	t.Helper()
@@ -47,7 +49,7 @@ func TestAccountRejectsCrossOriginAndNonJSON(t *testing.T) {
 	router, app := setupAppServer(t)
 	guest, err := app.Clients().Create(t.Context())
 	require.NoError(t, err)
-	for _, path := range []string{"/api/session", "/api/signup", "/api/signin", "/api/signout"} {
+	for _, path := range []string{"/api/session", "/api/signup", "/api/signin", "/api/change-password", "/api/signout"} {
 		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(credentials))
 		r.Header.Set("Authorization", "Bearer "+string(guest.ID))
 		r.Header.Set("Content-Type", "application/json")
@@ -57,7 +59,7 @@ func TestAccountRejectsCrossOriginAndNonJSON(t *testing.T) {
 		require.Equal(t, 403, w.Code)
 		require.Empty(t, w.Result().Cookies())
 	}
-	r := httptest.NewRequest(http.MethodPost, "/api/signup", strings.NewReader(credentials))
+	r := httptest.NewRequest(http.MethodPost, "/api/signup", strings.NewReader(registration))
 	r.Header.Set("Authorization", "Bearer "+string(guest.ID))
 	r.Header.Set("Content-Type", "text/plain")
 	w := httptest.NewRecorder()
@@ -72,13 +74,18 @@ func TestAccountRejectsCrossOriginAndNonJSON(t *testing.T) {
 }
 
 func TestAccountThrottlesRepeatedSignInAttempts(t *testing.T) {
-	router, _ := setupAppServer(t)
+	router, app := setupAppServer(t)
+	guest, err := app.Clients().Create(t.Context())
+	require.NoError(t, err)
+	cookie := accountRequest(t, router, "/api/signup", registration, string(guest.ID), nil, 201).Result().Cookies()[0]
+	wrong := strings.Replace(credentials, "d4", "e4", 1)
 	for range 8 {
-		accountRequest(t, router, "/api/signin", credentials, "", nil, 401)
+		accountRequest(t, router, "/api/signin", wrong, "", nil, 401)
 	}
 	sameName := strings.Replace(credentials, "EndGame", "ENDGAME", 1)
 	limited := accountRequest(t, router, "/api/signin", sameName, "", nil, 429)
 	require.NotEmpty(t, limited.Header().Get("Retry-After"))
+	accountRequest(t, router, "/api/change-password", changePassword, "", cookie, 429)
 	accountRequest(t, router, "/api/signin", strings.Replace(credentials, "EndGame", "rook", 1), "", nil, 401)
 }
 
@@ -108,7 +115,7 @@ func TestAccountWebSockets(t *testing.T) {
 	require.NoError(t, err)
 	defer old.CloseNow()
 	readJSON[ws.LobbyWaitMessage](t, ctx, old)
-	signup := accountRequest(t, router, "/api/signup", credentials, string(guest.ID), nil, 201)
+	signup := accountRequest(t, router, "/api/signup", registration, string(guest.ID), nil, 201)
 	cookie := signup.Result().Cookies()[0]
 	assertClosed := func(sock *websocket.Conn) {
 		t.Helper()
@@ -147,11 +154,18 @@ func TestAccountWebSockets(t *testing.T) {
 	accountRequest(t, router, "/api/signout", "", "", cookie, 204)
 	require.NoError(t, replacement.Write(ctx, websocket.MessageText, []byte(`{"type":"reaction","reaction":"👋"}`)))
 	require.Equal(t, "reaction", readJSON[ws.OutboundReactionMessage](t, ctx, replacement).Type)
-	accountRequest(t, router, "/api/signout", "", "", otherLogin, 204)
+	fresh := accountRequest(t, router, "/api/signin", credentials, "", nil, 200).Result().Cookies()[0]
+	rotated := accountRequest(t, router, "/api/change-password", changePassword, "", fresh, 204).Result().Cookies()[0]
 	assertClosed(replacement)
-	_, resp, err = dial(path, cookie)
+	_, resp, err = dial(path, otherLogin)
 	require.Error(t, err)
 	require.Equal(t, 401, resp.StatusCode)
+	active, _, err := dial("/ws/lobby", rotated)
+	require.NoError(t, err)
+	defer active.CloseNow()
+	readJSON[ws.LobbyWaitMessage](t, ctx, active)
+	accountRequest(t, router, "/api/signout", "", "", rotated, 204)
+	assertClosed(active)
 }
 
 func TestSecondDeviceCanTakeOverMatchmaking(t *testing.T) {
@@ -164,7 +178,7 @@ func TestSecondDeviceCanTakeOverMatchmaking(t *testing.T) {
 	require.NoError(t, err)
 	opponent, err := app.Clients().Create(ctx)
 	require.NoError(t, err)
-	first := accountRequest(t, router, "/api/signup", credentials, string(player.ID), nil, 201).Result().Cookies()[0]
+	first := accountRequest(t, router, "/api/signup", registration, string(player.ID), nil, 201).Result().Cookies()[0]
 	second := accountRequest(t, router, "/api/signin", credentials, "", nil, 200).Result().Cookies()[0]
 	join := func(auth http.Header) *websocket.Conn {
 		t.Helper()
@@ -203,7 +217,7 @@ func TestPasswordAccountKeepsGuestRecord(t *testing.T) {
 	before := accountRequest(t, router, "/api/profile", "", guest.ID, nil, 200).Body.String()
 	require.Contains(t, before, `"wins":1`)
 
-	signup := accountRequest(t, router, "/api/signup", credentials, guest.ID, nil, 201)
+	signup := accountRequest(t, router, "/api/signup", registration, guest.ID, nil, 201)
 	const me = `{"username":"EndGame"}`
 	require.JSONEq(t, me, signup.Body.String())
 	require.Len(t, signup.Result().Cookies(), 1)
@@ -220,9 +234,9 @@ func TestPasswordAccountKeepsGuestRecord(t *testing.T) {
 	accountRequest(t, router, "/api/profile?token="+guest.ID, "", "", nil, 401)
 	accountRequest(t, router, "/api/profile", "", first.Value, nil, 401)
 	accountRequest(t, router, "/api/profile", "", "invalid", first, 401)
-	accountRequest(t, router, "/api/signup", credentials, guest.ID, nil, 401)
+	accountRequest(t, router, "/api/signup", registration, guest.ID, nil, 401)
 	accountRequest(t, router, "/api/signin", credentials, "", first, 409)
-	accountRequest(t, router, "/api/signup", credentials, opponent.ID, first, 409)
+	accountRequest(t, router, "/api/signup", registration, opponent.ID, first, 409)
 	saved, err := db.Users().Account(ctx, "endgame")
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(saved.PasswordHash, "$argon2id$"))
@@ -255,7 +269,7 @@ func TestBrowserSessionResumesAccountOrLocalGuest(t *testing.T) {
 	require.NotEmpty(t, guest.Token)
 	resume := accountRequest(t, router, "/api/session", "", guest.Token, nil, 200)
 	require.JSONEq(t, start.Body.String(), resume.Body.String())
-	signup := accountRequest(t, router, "/api/signup", credentials, guest.Token, nil, 201)
+	signup := accountRequest(t, router, "/api/signup", registration, guest.Token, nil, 201)
 	cookie := signup.Result().Cookies()[0]
 	resume = accountRequest(t, router, "/api/session", "", guest.Token, cookie, 200)
 	require.JSONEq(t, `{"username":"EndGame"}`, resume.Body.String())
@@ -269,22 +283,25 @@ func TestAccountCredentials(t *testing.T) {
 	guest, err := app.Clients().Create(t.Context())
 	require.NoError(t, err)
 	id := string(guest.ID)
-	accountRequest(t, router, "/api/signup", credentials, "", nil, 401)
-	accountRequest(t, router, "/api/signup", credentials, "missing", nil, 401)
+	accountRequest(t, router, "/api/signup", registration, "", nil, 401)
+	accountRequest(t, router, "/api/signup", registration, "missing", nil, 401)
+	for _, name := range []string{"ab", "!bc", "too many spaces", "_Alice", "Bob_", "___", strings.Repeat("a", 25)} {
+		accountRequest(t, router, "/api/signup", strings.Replace(registration, "EndGame", name, 1), id, nil, 400)
+		accountRequest(t, router, "/api/signin", strings.Replace(credentials, "EndGame", name, 1), "", nil, 400)
+	}
 	for _, invalid := range []string{
-		"not json", "{}", credentials + "{}", strings.Repeat(" ", 9000) + credentials,
-		`{"username":"!","password":"a quiet move on d4"}`,
-		`{"username":"too many spaces","password":"a quiet move on d4"}`,
-		`{"username":"Alice","password":"short"}`,
-		`{"username":"Alice","password":"                  "}`,
-		`{"username":"Alice","password":"a quiet move on d4","userId":"other"}`,
+		"not json", "{}", registration + "{}", strings.Repeat(" ", 9000) + registration,
+		credentials, strings.Replace(registration, "d4", "e4", 1),
+		strings.ReplaceAll(registration, "a quiet move on d4", "        "),
+		strings.Replace(registration, "}", `,"userId":"other"}`, 1),
 	} {
 		accountRequest(t, router, "/api/signup", invalid, id, nil, 400)
 	}
-	accountRequest(t, router, "/api/signup", credentials, id, nil, 201)
+	accountRequest(t, router, "/api/signin", strings.Replace(credentials, "a quiet move on d4", "1234567", 1), "", nil, 400)
+	accountRequest(t, router, "/api/signup", registration, id, nil, 201)
 	other, err := app.Clients().Create(t.Context())
 	require.NoError(t, err)
-	duplicate := strings.Replace(credentials, "EndGame", "endGame", 1)
+	duplicate := strings.Replace(registration, "EndGame", "endGame", 1)
 	accountRequest(t, router, "/api/signup", duplicate, string(other.ID), nil, 409)
 	accountRequest(t, router, "/api/me", "", string(other.ID), nil, 200)
 	wrong := accountRequest(t, router, "/api/signin", strings.Replace(credentials, "d4", "b1", 1), "", nil, 401)
@@ -298,17 +315,17 @@ func TestAccountPassphraseThroughHTTPSProxy(t *testing.T) {
 	router, app := setupAppServer(t)
 	guest, err := app.Clients().Create(t.Context())
 	require.NoError(t, err)
-	body := func(password string) string {
-		return strings.Replace(credentials, "a quiet move on d4", password, 1)
+	for _, size := range []int{7, 129} {
+		body := strings.ReplaceAll(registration, "a quiet move on d4", strings.Repeat("♞", size))
+		accountRequest(t, router, "/api/signup", body, string(guest.ID), nil, 400)
 	}
-	for _, size := range []int{14, 129} {
-		accountRequest(t, router, "/api/signup", body(strings.Repeat("♞", size)), string(guest.ID), nil, 400)
-	}
-	accountRequest(t, router, "/api/signup", body(strings.Repeat("é", 15)), string(guest.ID), nil, 201)
+	body := `{"username":"1_2","password":"` + strings.Repeat("é", 8) + `","passwordConfirmation":"` + strings.Repeat("e\u0301", 8) + `"}`
+	accountRequest(t, router, "/api/signup", body, string(guest.ID), nil, 201)
 
 	// Caddy forwards HTTPS requests over HTTP. A different keyboard may also
 	// send the same passphrase as separate letters and combining accents.
-	r := httptest.NewRequest(http.MethodPost, "/api/signin", strings.NewReader(body(strings.Repeat("e\u0301", 15))))
+	login := `{"username":"1_2","password":"` + strings.Repeat("e\u0301", 8) + `"}`
+	r := httptest.NewRequest(http.MethodPost, "/api/signin", strings.NewReader(login))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Forwarded-Proto", "https")
 	w := httptest.NewRecorder()
@@ -318,4 +335,64 @@ func TestAccountPassphraseThroughHTTPSProxy(t *testing.T) {
 	require.Len(t, cookies, 1)
 	require.Equal(t, "__Host-ttc-session", cookies[0].Name)
 	require.True(t, cookies[0].Secure)
+}
+
+func TestChangePassword(t *testing.T) {
+	router, app := setupAppServer(t)
+	guest, err := app.Clients().Create(t.Context())
+	require.NoError(t, err)
+	const path = "/api/change-password"
+	accountRequest(t, router, path, changePassword, "", nil, 401)
+	accountRequest(t, router, path, changePassword, string(guest.ID), nil, 401)
+	first := accountRequest(t, router, "/api/signup", registration, string(guest.ID), nil, 201).Result().Cookies()[0]
+	before := accountRequest(t, router, "/api/profile", "", "", first, 200).Body.String()
+	second := accountRequest(t, router, "/api/signin", credentials, "", nil, 200).Result().Cookies()[0]
+	accountRequest(t, router, path, changePassword, "invalid", first, 401)
+	for _, invalid := range []string{
+		"not json", changePassword + "{}",
+		`{"currentPassword":"a quiet move on d4","newPassword":"NextMove"}`,
+		`{"newPassword":"NextMove","passwordConfirmation":"NextMove"}`,
+		strings.Replace(changePassword, "NextMove", "OtherMove", 1),
+		strings.ReplaceAll(changePassword, "NextMove", "1234567"),
+		strings.ReplaceAll(changePassword, "NextMove", "        "),
+		strings.ReplaceAll(changePassword, "NextMove", strings.Repeat("a", 129)),
+		strings.Replace(changePassword, "}", `,"username":"other"}`, 1),
+	} {
+		accountRequest(t, router, path, invalid, "", first, 400)
+	}
+	wrong := strings.Replace(changePassword, "d4", "e4", 1)
+	accountRequest(t, router, path, wrong, "", first, 403)
+	accountRequest(t, router, "/api/me", "", "", second, 200)
+
+	changed := accountRequest(t, router, path, changePassword, "", first, 204)
+	require.Len(t, changed.Result().Cookies(), 1)
+	fresh := changed.Result().Cookies()[0]
+	require.NotEqual(t, first.Value, fresh.Value)
+	require.True(t, fresh.HttpOnly && fresh.Secure)
+	require.JSONEq(t, before, accountRequest(t, router, "/api/profile", "", "", fresh, 200).Body.String())
+	accountRequest(t, router, "/api/me", "", "", first, 401)
+	accountRequest(t, router, "/api/me", "", "", second, 401)
+	accountRequest(t, router, path, changePassword, "", second, 401)
+	accountRequest(t, router, "/api/signin", credentials, "", nil, 401)
+	login := strings.Replace(credentials, "a quiet move on d4", "NextMove", 1)
+	accountRequest(t, router, "/api/signin", login, "", nil, 200)
+}
+
+func TestAccountMaximumLengths(t *testing.T) {
+	router, app := setupAppServer(t)
+	guest, err := app.Clients().Create(t.Context())
+	require.NoError(t, err)
+	name := "9" + strings.Repeat("_", 22) + "Z"
+	// A JSON client may send each non-BMP character as two UTF-16 escapes.
+	current := strings.Repeat(`\ud83d\udc31`, 128)
+	next := strings.Repeat(`\ud83d\udc36`, 128)
+	signup := strings.Replace(registration, "EndGame", name, 1)
+	signup = strings.ReplaceAll(signup, "a quiet move on d4", current)
+	cookie := accountRequest(t, router, "/api/signup", signup, string(guest.ID), nil, 201).Result().Cookies()[0]
+	body := strings.Replace(changePassword, "a quiet move on d4", current, 1)
+	body = strings.ReplaceAll(body, "NextMove", next)
+	accountRequest(t, router, "/api/change-password", body, "", cookie, 204)
+	login := strings.Replace(credentials, "EndGame", name, 1)
+	login = strings.Replace(login, "a quiet move on d4", strings.Repeat("🐶", 128), 1)
+	accountRequest(t, router, "/api/signin", login, "", nil, 200)
 }
