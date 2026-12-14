@@ -1,9 +1,8 @@
 # Project: Chess Tic-Tac-Toe
 
 ## User Preferences
-- User is learning Go — they write ALL the code themselves
-- Claude should explain concepts, architecture, and reasoning but NOT write code for the user
-- User's background: Ruby, JS/TS, PHP, Python; experienced programmer learning Go deeply (not just syntax)
+- Implement requested changes directly and verify them.
+- User's background: Ruby, JS/TS, PHP, Python, Go.
 
 ## Game Rules
 - 4x4 board, 2 players (White/Black)
