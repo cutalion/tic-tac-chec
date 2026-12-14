@@ -7,21 +7,34 @@ import (
 )
 
 type ProfileCount struct {
-	Finished int `json:"finished"`
-	Wins     int `json:"wins"`
+	Finished int     `json:"finished"`
+	Wins     int     `json:"wins"`
+	WinRate  float64 `json:"winRate"`
+}
+
+type ProfileMatchup struct {
+	ProfileCount
+	AsWhite ProfileCount `json:"asWhite"`
+	AsBlack ProfileCount `json:"asBlack"`
+}
+
+type ProfilePlayer struct {
+	Label string `json:"label"`
+	ProfileMatchup
 }
 
 type ProfileStats struct {
-	FinishedGames     int                     `json:"finishedGames"`
-	Wins              int                     `json:"wins"`
-	Losses            int                     `json:"losses"`
-	Draws             int                     `json:"draws"`
-	WinRate           float64                 `json:"winRate"`
-	AsWhite           ProfileCount            `json:"asWhite"`
-	AsBlack           ProfileCount            `json:"asBlack"`
-	VsHuman           ProfileCount            `json:"vsHuman"`
-	VsBot             ProfileCount            `json:"vsBot"`
-	VsBotByDifficulty map[string]ProfileCount `json:"vsBotByDifficulty"`
+	FinishedGames     int                       `json:"finishedGames"`
+	Wins              int                       `json:"wins"`
+	Losses            int                       `json:"losses"`
+	Draws             int                       `json:"draws"`
+	WinRate           float64                   `json:"winRate"`
+	AsWhite           ProfileCount              `json:"asWhite"`
+	AsBlack           ProfileCount              `json:"asBlack"`
+	VsHuman           ProfileMatchup            `json:"vsHuman"`
+	VsBot             ProfileMatchup            `json:"vsBot"`
+	VsBotByDifficulty map[string]ProfileMatchup `json:"vsBotByDifficulty"`
+	VsPlayers         []ProfilePlayer           `json:"vsPlayers"`
 }
 
 type ProfileOpponent struct {
@@ -48,22 +61,35 @@ type ProfileHistory struct {
 	Next  *ProfileBoundary
 }
 
-// Both reads select the same set of completed games from the caller's perspective.
+// Materialize the viewer's seats first so SQLite uses the two player indexes.
+// Filtering by status in the same step can scan every finished game on the site.
 const profileGamesSQL = `
-WITH seats AS (
-	SELECT id, ended_at, winner,
+WITH seats AS MATERIALIZED (
+	SELECT id, ended_at, status, winner,
 		CASE WHEN white_player_id = ?1 THEN 'white' ELSE 'black' END AS side,
 		CASE WHEN white_player_id = ?1 THEN black_player_id ELSE white_player_id END AS opponent_id
 	FROM games
-	WHERE (white_player_id = ?1 OR black_player_id = ?1)
-		AND status = 'finished' AND ended_at IS NOT NULL AND winner IS NOT NULL
-), profile_games AS (
-	SELECT seats.id, ended_at, side,
-		CASE WHEN winner = side THEN 'win' WHEN winner = 'draw' THEN 'draw' ELSE 'loss' END AS result,
+	WHERE white_player_id = ?1 OR black_player_id = ?1
+), finished AS (
+	SELECT id, ended_at, side, opponent_id,
+		CASE WHEN winner = side THEN 'win' WHEN winner = 'draw' THEN 'draw' ELSE 'loss' END AS result
+	FROM seats
+	WHERE status = 'finished' AND ended_at IS NOT NULL AND winner IS NOT NULL
+), opponents AS (
+	SELECT opponent_id, first_played,
 		CASE WHEN players.bot_id IS NULL THEN 'human' ELSE 'bot' END AS kind,
-		COALESCE(bots.difficulty, '') AS difficulty, COALESCE(bots.label, '') AS label
-	FROM seats JOIN players ON players.id = seats.opponent_id
+		COALESCE(bots.difficulty, '') AS difficulty, COALESCE(bots.label, accounts.username) AS name
+	FROM (SELECT opponent_id, MIN(ended_at) AS first_played FROM finished GROUP BY opponent_id)
+	JOIN players ON players.id = opponent_id
 	LEFT JOIN bots ON bots.id = players.bot_id
+	LEFT JOIN accounts ON accounts.user_id = players.user_id
+), guests AS (
+	-- Number guests within this viewer's full record, before applying a history cursor.
+	SELECT opponent_id, 'Guest ' || ROW_NUMBER() OVER (ORDER BY first_played, opponent_id) AS guest_label
+	FROM opponents WHERE name IS NULL
+), profile_games AS (
+	SELECT id, ended_at, side, result, opponent_id, kind, difficulty, COALESCE(name, guest_label) AS label
+	FROM finished JOIN opponents USING (opponent_id) LEFT JOIN guests USING (opponent_id)
 )
 `
 
@@ -90,51 +116,65 @@ func (g *GameStore) ProfileHistory(ctx context.Context, playerID string, before 
 	return readProfileHistory(ctx, g.db, playerID, &before, 25)
 }
 
-func (c *ProfileCount) add(finished, wins int) {
-	c.Finished += finished
-	c.Wins += wins
+func (c ProfileCount) plus(other ProfileCount) ProfileCount {
+	c.Finished += other.Finished
+	c.Wins += other.Wins
+	if c.Finished > 0 {
+		c.WinRate = float64(c.Wins) / float64(c.Finished)
+	}
+	return c
+}
+
+func (m ProfileMatchup) add(white, black ProfileCount) ProfileMatchup {
+	m.AsWhite = m.AsWhite.plus(white)
+	m.AsBlack = m.AsBlack.plus(black)
+	m.ProfileCount = m.AsWhite.plus(m.AsBlack)
+	return m
 }
 
 func readProfileStats(ctx context.Context, tx *sql.Tx, playerID string) (ProfileStats, error) {
 	const query = profileGamesSQL + `
-	SELECT side, kind, difficulty, COUNT(*), SUM(result = 'win'), SUM(result = 'draw')
-	FROM profile_games GROUP BY side, kind, difficulty`
+	SELECT kind, difficulty, label,
+		SUM(side = 'white'), SUM(side = 'white' AND result = 'win'),
+		SUM(side = 'black'), SUM(side = 'black' AND result = 'win'), SUM(result = 'draw')
+	FROM profile_games GROUP BY opponent_id
+	ORDER BY COUNT(*) DESC, label COLLATE NOCASE`
 	rows, err := tx.QueryContext(ctx, query, playerID)
 	if err != nil {
 		return ProfileStats{}, err
 	}
 	defer rows.Close()
-	stats := ProfileStats{VsBotByDifficulty: map[string]ProfileCount{"easy": {}, "medium": {}, "hard": {}}}
+	stats := ProfileStats{
+		VsBotByDifficulty: map[string]ProfileMatchup{"easy": {}, "medium": {}, "hard": {}},
+		VsPlayers:         []ProfilePlayer{},
+	}
 	for rows.Next() {
-		var side, kind, difficulty string
-		var finished, wins, draws int
-		if err := rows.Scan(&side, &kind, &difficulty, &finished, &wins, &draws); err != nil {
+		var kind, difficulty, label string
+		var white, black ProfileCount
+		var draws int
+		if err := rows.Scan(&kind, &difficulty, &label,
+			&white.Finished, &white.Wins, &black.Finished, &black.Wins, &draws); err != nil {
 			return ProfileStats{}, err
 		}
-		stats.FinishedGames += finished
-		stats.Wins += wins
 		stats.Draws += draws
-		if side == "white" {
-			stats.AsWhite.add(finished, wins)
-		} else {
-			stats.AsBlack.add(finished, wins)
-		}
 		if kind == "human" {
-			stats.VsHuman.add(finished, wins)
+			stats.VsHuman = stats.VsHuman.add(white, black)
+			stats.VsPlayers = append(stats.VsPlayers, ProfilePlayer{
+				Label: label, ProfileMatchup: ProfileMatchup{}.add(white, black),
+			})
 		} else {
-			stats.VsBot.add(finished, wins)
-			tier := stats.VsBotByDifficulty[difficulty]
-			tier.add(finished, wins)
-			stats.VsBotByDifficulty[difficulty] = tier
+			stats.VsBot = stats.VsBot.add(white, black)
+			stats.VsBotByDifficulty[difficulty] = stats.VsBotByDifficulty[difficulty].add(white, black)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return ProfileStats{}, err
 	}
+	stats.AsWhite = stats.VsHuman.AsWhite.plus(stats.VsBot.AsWhite)
+	stats.AsBlack = stats.VsHuman.AsBlack.plus(stats.VsBot.AsBlack)
+	total := stats.AsWhite.plus(stats.AsBlack)
+	stats.FinishedGames, stats.Wins, stats.WinRate = total.Finished, total.Wins, total.WinRate
 	stats.Losses = stats.FinishedGames - stats.Wins - stats.Draws
-	if stats.FinishedGames > 0 {
-		stats.WinRate = float64(stats.Wins) / float64(stats.FinishedGames)
-	}
 	return stats, nil
 }
 

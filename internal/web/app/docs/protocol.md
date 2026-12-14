@@ -56,6 +56,22 @@ Malformed credentials and mismatched confirmations return 400. A failed sign-in 
 
 If the same player opens the same lobby or room on another device, the previous socket closes with code `4001`. Stop reconnecting that socket so the new device can play.
 
+## Profile and statistics
+
+`GET /api/profile` returns the authenticated player’s `createdAt`, `summary` and first five games in `history`. The summary covers all finished games with a recorded result and end time. It includes `finishedGames`, `wins`, `losses`, `draws`, `winRate`, `asWhite` and `asBlack`.
+
+Each side has `finished`, `wins` and `winRate`. The same three fields appear alongside `asWhite` and `asBlack` for each of these matchups.
+
+| Summary field | Matchups |
+| --- | --- |
+| `vsHuman`, `vsBot` | All people and all bots, respectively |
+| `vsBotByDifficulty` | `easy`, `medium` and `hard`, combining versions of each difficulty |
+| `vsPlayers` | One entry per human opponent with a `label`, ordered by most games played, then by label |
+
+Every `winRate` is a fraction from 0 to 1. Draws count as finished games. An empty record has a zero rate in the API and displays a dash in the browser.
+
+Each history item includes `gameId`, `endedAt`, `side`, `result` and `opponent`. Human opponents use their current username or a viewer-specific label such as `Guest 1`, in order of first completed game among unnamed guests. Bots have a label and difficulty. While `history.hasMore` is true, pass the URL-encoded `nextCursor` to `GET /api/profile/history?cursor=…` for up to 25 older games.
+
 ## Starting a Game
 
 ### Option A: Bot Game

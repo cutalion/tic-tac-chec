@@ -41,17 +41,25 @@ func TestProfileCountsOnlyCompletedGamesForTheViewer(t *testing.T) {
 
 	stats, page, err := s.Games().Profile(ctx, viewer.PlayerID)
 	require.NoError(t, err)
+	win := store.ProfileCount{Finished: 1, Wins: 1, WinRate: 1}
+	human := store.ProfileMatchup{ProfileCount: win, AsWhite: win}
+	bots := store.ProfileMatchup{
+		ProfileCount: store.ProfileCount{Finished: 2},
+		AsWhite:      store.ProfileCount{Finished: 1},
+		AsBlack:      store.ProfileCount{Finished: 1},
+	}
 	require.Equal(t, store.ProfileStats{
 		FinishedGames: 3, Wins: 1, Losses: 1, Draws: 1, WinRate: 1.0 / 3,
-		AsWhite: store.ProfileCount{Finished: 2, Wins: 1}, AsBlack: store.ProfileCount{Finished: 1},
-		VsHuman: store.ProfileCount{Finished: 1, Wins: 1}, VsBot: store.ProfileCount{Finished: 2},
-		VsBotByDifficulty: map[string]store.ProfileCount{"easy": {Finished: 2}, "medium": {}, "hard": {}},
+		AsWhite: store.ProfileCount{Finished: 2, Wins: 1, WinRate: 0.5}, AsBlack: store.ProfileCount{Finished: 1},
+		VsHuman: human, VsBot: bots,
+		VsBotByDifficulty: map[string]store.ProfileMatchup{"easy": bots, "medium": {}, "hard": {}},
+		VsPlayers:         []store.ProfilePlayer{{Label: "Guest 1", ProfileMatchup: human}},
 	}, stats)
 	require.Len(t, page.Items, 3)
 	require.Nil(t, page.Next)
 	require.Equal(t, store.ProfileGame{GameID: "c", EndedAt: ended, Side: "black", Result: "draw", Opponent: store.ProfileOpponent{Kind: "bot", Difficulty: "easy", Label: "Easy"}}, page.Items[0])
 	require.Equal(t, "loss", page.Items[1].Result)
-	require.Equal(t, store.ProfileOpponent{Kind: "human"}, page.Items[2].Opponent)
+	require.Equal(t, store.ProfileOpponent{Kind: "human", Label: "Guest 1"}, page.Items[2].Opponent)
 	require.Equal(t, "win", page.Items[2].Result)
 
 	fresh, err := s.Users().Create(ctx)
@@ -59,6 +67,11 @@ func TestProfileCountsOnlyCompletedGamesForTheViewer(t *testing.T) {
 	stats, page, err = s.Games().Profile(ctx, fresh.PlayerID)
 	require.NoError(t, err)
 	require.Zero(t, stats.WinRate)
+	require.Zero(t, stats.AsWhite)
+	require.Zero(t, stats.AsBlack)
+	require.Zero(t, stats.VsHuman)
+	require.Zero(t, stats.VsBot)
+	require.Equal(t, []store.ProfilePlayer{}, stats.VsPlayers)
 	require.Len(t, stats.VsBotByDifficulty, 3)
 	require.NotNil(t, page.Items)
 	require.Empty(t, page.Items)
@@ -142,7 +155,10 @@ func TestProfileGroupsBotVersionsAndPreservesRecordedLabels(t *testing.T) {
 	}
 	stats, page, err := s.Games().Profile(ctx, viewer.PlayerID)
 	require.NoError(t, err)
-	require.Equal(t, store.ProfileCount{Finished: 2, Wins: 2}, stats.VsBotByDifficulty["easy"])
+	perfect := store.ProfileCount{Finished: 2, Wins: 2, WinRate: 1}
+	require.Equal(t, store.ProfileMatchup{ProfileCount: perfect, AsBlack: perfect}, stats.VsBotByDifficulty["easy"])
+	require.Equal(t, stats.VsBotByDifficulty["easy"], stats.VsBot)
+	require.Empty(t, stats.VsPlayers)
 	require.Len(t, page.Items, 2)
 	require.Equal(t, "Easy II", page.Items[0].Opponent.Label)
 	require.Equal(t, "Easy", page.Items[1].Opponent.Label)

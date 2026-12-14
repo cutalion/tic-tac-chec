@@ -85,7 +85,7 @@ func TestProfileEndpoints(t *testing.T) {
 		require.Equal(t, fmt.Sprintf("game-%d", total-i-1), item.GameID)
 		require.Equal(t, "white", item.Side)
 		require.Equal(t, "loss", item.Result)
-		require.Equal(t, map[string]string{"kind": "human"}, item.Opponent)
+		require.Equal(t, map[string]string{"kind": "human", "label": "Guest 1"}, item.Opponent)
 	}
 	for _, private := range []string{opponent.ID, opponent.PlayerID, viewer.ID, viewer.PlayerID, "private-room"} {
 		require.NotContains(t, first.Body.String(), private)
@@ -101,4 +101,99 @@ func TestProfileEndpoints(t *testing.T) {
 	require.Nil(t, older.NextCursor)
 	other := get(path, outsider.ID, http.StatusOK)
 	require.JSONEq(t, `{"items":[],"nextCursor":null,"hasMore":false}`, other.Body.String())
+}
+
+func TestProfileWinRatesByOpponentAndSide(t *testing.T) {
+	ctx := t.Context()
+	db := newTestStore(t)
+	cfg, err := config.Load(ctx)
+	require.NoError(t, err)
+	handler := app.NewApp(ctx, db, *cfg).Router()
+	user := func() store.User {
+		t.Helper()
+		u, err := db.Users().Create(ctx)
+		require.NoError(t, err)
+		return u
+	}
+	viewer, friend, secondGuest, firstGuest := user(), user(), user(), user()
+	bot := func(difficulty string) string {
+		t.Helper()
+		b, err := db.Bots().GetLatestByDifficulty(ctx, difficulty)
+		require.NoError(t, err)
+		return b.PlayerID
+	}
+	easy, medium, hard := bot("easy"), bot("medium"), bot("hard")
+	me := viewer.PlayerID
+	for i, game := range []struct{ white, black, winner string }{
+		{me, friend.PlayerID, "white"}, {friend.PlayerID, me, "white"}, {friend.PlayerID, me, "draw"},
+		{me, firstGuest.PlayerID, "white"}, {secondGuest.PlayerID, me, "white"}, {firstGuest.PlayerID, me, "black"},
+		{me, easy, "white"}, {easy, me, "draw"}, {medium, me, "black"},
+		{me, hard, "black"}, {me, hard, "draw"}, {hard, me, "black"}, {me, hard, "black"},
+	} {
+		g := store.NewGame(fmt.Sprintf("game-%d", i), "room", game.white, game.black)
+		g.State = []byte("{}")
+		require.NoError(t, db.Games().Create(ctx, g))
+		require.NoError(t, db.Games().Finish(ctx, g.ID, game.winner, g.State, time.Unix(int64(i), 0)))
+	}
+	// Signing up keeps the same player, including games played as a guest.
+	accountRequest(t, handler, "/api/signup", registration, friend.ID, nil, http.StatusCreated)
+	get := func(path string) []byte {
+		t.Helper()
+		body := accountRequest(t, handler, path, "", viewer.ID, nil, http.StatusOK).Body.Bytes()
+		for _, u := range []store.User{viewer, friend, firstGuest, secondGuest} {
+			require.NotContains(t, string(body), u.ID)
+			require.NotContains(t, string(body), u.PlayerID)
+		}
+		return body
+	}
+	type record struct {
+		Finished, Wins int
+		WinRate        float64
+	}
+	type matchup struct {
+		record
+		AsWhite, AsBlack record
+	}
+	type player struct {
+		Label string
+		matchup
+	}
+	var profile struct {
+		Summary struct {
+			FinishedGames, Wins int
+			WinRate             float64
+			AsWhite, AsBlack    record
+			VsHuman, VsBot      matchup
+			VsBotByDifficulty   map[string]matchup
+			VsPlayers           []player
+		}
+		History struct{ NextCursor string }
+	}
+	require.NoError(t, json.Unmarshal(get("/api/profile"), &profile))
+	s := profile.Summary
+	require.Equal(t, record{13, 6, 6.0 / 13}, record{s.FinishedGames, s.Wins, s.WinRate})
+	require.Equal(t, record{6, 3, 0.5}, s.AsWhite)
+	require.Equal(t, record{7, 3, 3.0 / 7}, s.AsBlack)
+	require.Equal(t, matchup{record{6, 3, 0.5}, record{2, 2, 1}, record{4, 1, 0.25}}, s.VsHuman)
+	require.Equal(t, matchup{record{7, 3, 3.0 / 7}, record{4, 1, 0.25}, record{3, 2, 2.0 / 3}}, s.VsBot)
+	require.Equal(t, map[string]matchup{
+		"easy":   {record{2, 1, 0.5}, record{1, 1, 1}, record{1, 0, 0}},
+		"medium": {record{1, 1, 1}, record{}, record{1, 1, 1}},
+		"hard":   {record{4, 1, 0.25}, record{3, 0, 0}, record{1, 1, 1}},
+	}, s.VsBotByDifficulty)
+	require.Equal(t, []player{
+		{"EndGame", matchup{record{3, 1, 1.0 / 3}, record{1, 1, 1}, record{2, 0, 0}}},
+		{"Guest 1", matchup{record{2, 2, 1}, record{1, 1, 1}, record{1, 1, 1}}},
+		{"Guest 2", matchup{record{1, 0, 0}, record{}, record{1, 0, 0}}},
+	}, s.VsPlayers)
+
+	var older struct {
+		Items []struct{ Opponent struct{ Label string } }
+	}
+	require.NoError(t, json.Unmarshal(get("/api/profile/history?cursor="+url.QueryEscape(profile.History.NextCursor)), &older))
+	var labels []string
+	for _, item := range older.Items {
+		labels = append(labels, item.Opponent.Label)
+	}
+	require.Equal(t, []string{"Easy", "Easy", "Guest 1", "Guest 2", "Guest 1", "EndGame", "EndGame", "EndGame"}, labels)
 }

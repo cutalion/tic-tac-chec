@@ -105,6 +105,13 @@ const profileView = document.getElementById("profile-view");
 const profileHeading = document.getElementById("profile-heading");
 const profileContent = document.getElementById("profile-content");
 const profileJoined = document.getElementById("profile-joined");
+const profileTotal = document.getElementById("profile-total");
+const profileCounts = document.getElementById("profile-counts");
+const profileTableHeader = document.getElementById("profile-table-header").content;
+const profileBreakdown = document.getElementById("profile-breakdown");
+const profileHeadToHead = document.getElementById("profile-head-to-head");
+const profilePlayers = document.getElementById("profile-players");
+const winRateFormat = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const profileHistory = document.getElementById("profile-history");
 const profileStatus = document.getElementById("profile-status");
 const profileAction = document.getElementById("profile-action");
@@ -2069,6 +2076,9 @@ function setIdentity({ token = null, username = null }) {
 
 function bindAccount() {
   document.querySelector(".auth-piece .piece-glyph").innerHTML = PIECE_SVGS.knight;
+  for (const pawn of profileTableHeader.querySelectorAll(".profile-pawn")) {
+    pawn.innerHTML = PIECE_SVGS.pawn;
+  }
   const toggle = document.getElementById("password-toggle").content.firstElementChild;
   for (const field of passwordFields) {
     const button = toggle.cloneNode(true);
@@ -2131,7 +2141,7 @@ const authModes = {
   },
   signup: {
     heading: "Create account",
-    description: "Keep your games and stats in sync.",
+    description: "Past and future opponents will see your username.",
     submit: "Sign up",
     pending: "Creating account…",
   },
@@ -2314,10 +2324,13 @@ function clearProfile() {
   profileCursor = null;
   profileNeedsSession = false;
   profileJoined.textContent = "";
+  profileTotal.textContent = "";
   passwordStatus.textContent = "";
   profileHistory.replaceChildren();
-  document.getElementById("profile-counts").replaceChildren();
-  document.getElementById("profile-breakdown").replaceChildren();
+  profileCounts.replaceChildren();
+  profileBreakdown.replaceChildren();
+  profilePlayers.replaceChildren();
+  profileHeadToHead.hidden = true;
   profileContent.hidden = true;
   profileAction.hidden = true;
   profileStatus.textContent = "";
@@ -2390,28 +2403,15 @@ async function loadProfile() {
 
 function renderProfileSummary({ createdAt, summary, history }) {
   profileJoined.textContent = "Joined " + new Date(createdAt).toLocaleDateString(undefined, { dateStyle: "long" });
-  renderProfileCounts("profile-counts", [
-    ["Finished", summary.finishedGames], ["Wins", summary.wins],
-    ["Losses", summary.losses], ["Draws", summary.draws],
-    ["Win rate", summary.winRate.toLocaleString(undefined, { style: "percent", maximumFractionDigits: 1 })],
-  ]);
-  const breakdown = [
-    ["As White", summary.asWhite.finished], ["As Black", summary.asBlack.finished],
-    ["Vs people", summary.vsHuman.finished], ["Vs bots", summary.vsBot.finished],
+  const total = summary.finishedGames;
+  profileTotal.textContent = total
+    ? `${total} finished ${total === 1 ? "game" : "games"}`
+    : "No finished games yet.";
+  const counts = [
+    ["Win rate", total ? winRateFormat.format(summary.winRate) : "—"],
+    ["Wins", summary.wins], ["Losses", summary.losses], ["Draws", summary.draws],
   ];
-  for (const difficulty of DIFFICULTIES) {
-    const label = difficultyButtons.find((btn) => btn.dataset.difficulty === difficulty).textContent;
-    breakdown.push([`Vs ${label} bot`, summary.vsBotByDifficulty[difficulty].finished]);
-  }
-  renderProfileCounts("profile-breakdown", breakdown);
-  document.getElementById("profile-empty").hidden = summary.finishedGames > 0;
-  document.getElementById("profile-no-history").hidden = history.items.length > 0;
-  profileContent.hidden = false;
-}
-
-function renderProfileCounts(id, counts) {
-  const list = document.getElementById(id);
-  list.replaceChildren();
+  profileCounts.replaceChildren();
   for (const [name, count] of counts) {
     const group = document.createElement("div");
     const term = document.createElement("dt");
@@ -2419,8 +2419,68 @@ function renderProfileCounts(id, counts) {
     const value = document.createElement("dd");
     value.textContent = count;
     group.append(term, value);
-    list.append(group);
+    profileCounts.append(group);
   }
+  const breakdown = [
+    { label: "All games", ...summary, finished: total },
+    { label: "People", ...summary.vsHuman },
+    { label: "Bots", ...summary.vsBot },
+  ];
+  for (const difficulty of DIFFICULTIES) {
+    const label = difficultyButtons.find((btn) => btn.dataset.difficulty === difficulty).textContent;
+    breakdown.push({ label, tier: true, ...summary.vsBotByDifficulty[difficulty] });
+  }
+  renderProfileTable(profileBreakdown, breakdown);
+  profileHeadToHead.hidden = !summary.vsPlayers.length;
+  if (summary.vsPlayers.length) {
+    renderProfileTable(profilePlayers, summary.vsPlayers);
+  }
+  document.getElementById("profile-no-history").hidden = history.items.length > 0;
+  profileContent.hidden = false;
+}
+
+function renderProfileTable(table, matchups) {
+  table.replaceChildren(profileTableHeader.cloneNode(true));
+  const body = table.createTBody();
+  for (const matchup of matchups) {
+    const row = body.insertRow();
+    const label = document.createElement("th");
+    label.scope = "row";
+    label.textContent = matchup.label;
+    if (matchup.tier) {
+      row.className = "profile-tier";
+      label.setAttribute("aria-label", `Vs ${matchup.label} bot`);
+    }
+    row.append(label);
+    for (const record of [matchup, matchup.asWhite, matchup.asBlack]) {
+      renderProfileRate(row.insertCell(), record);
+    }
+  }
+}
+
+function renderProfileRate(cell, { wins, finished, winRate }) {
+  const rate = document.createElement("strong");
+  cell.append(rate);
+  if (!finished) {
+    cell.setAttribute("aria-label", "No games");
+    rate.textContent = "—";
+    return;
+  }
+  // Style the percent sign without changing its position or spacing in the player's locale.
+  for (const part of winRateFormat.formatToParts(winRate)) {
+    if (part.type === "percentSign") {
+      const unit = document.createElement("span");
+      unit.textContent = part.value;
+      rate.append(unit);
+    } else {
+      rate.append(part.value);
+    }
+  }
+  const count = document.createElement("small");
+  if (finished >= 1000) count.className = "profile-long-count";
+  count.textContent = `${wins} / ${finished}`;
+  cell.append(count);
+  cell.setAttribute("aria-label", `${rate.textContent} win rate. Won ${wins} of ${finished}.`);
 }
 
 function appendProfileGame(game) {
@@ -2431,7 +2491,9 @@ function appendProfileGame(game) {
   const detail = document.createElement("span");
   detail.className = "profile-history-detail";
   const side = game.side === "white" ? "White" : "Black";
-  const opponent = game.opponent.kind === "human" ? "Human" : game.opponent.label + " bot";
+  const human = game.opponent.kind === "human";
+  if (human) detail.classList.add("ph-no-capture", "ph-mask");
+  const opponent = human ? game.opponent.label : game.opponent.label + " bot";
   detail.textContent = `${side} · ${opponent}`;
   const time = document.createElement("time");
   time.dateTime = game.endedAt;

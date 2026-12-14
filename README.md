@@ -25,7 +25,11 @@ Every step here was something I didn't know how to do before.
 
 Play as a guest against a bot or invite a friend with a link. No installation or account required.
 
+Open **Profile** to compare your win rate overall, as White and as Black. **Games played** breaks it down by people, bots and difficulty. **Head to head** shows each person you’ve played, starting with your most frequent opponents. Each percentage shows wins out of all finished games, including draws. A dash means you haven’t played that matchup.
+
 Choose **Sign up** on the home screen or your profile to keep your games, stats and original join date across devices. Use 3–24 letters (A–Z, a–z), digits or underscores for your username. Start and end with a letter or digit. Enter your password twice. It must be 8–128 characters long. Save your credentials in a password manager. The game has no email or password recovery.
+
+Your opponents see your username in their stats and history, including for games you played before signing up. Each profile numbers unnamed guests in the order they first played against you.
 
 **Sign in** opens your existing record. Any guest games on that browser stay separate and return when you **Sign out** from your profile. Other devices stay signed in.
 
@@ -77,9 +81,9 @@ go run ./cmd/tui/
 
 [![TUI gameplay](tui-gameplay.gif)](https://asciinema.org/a/EBRFrNjgfLJ6Q7rp)
 
-### Account tests
+### Account and profile tests
 
-Run `go test -race ./...` for the HTTP, WebSocket and SQLite tests. The optional [browser tests](tests/browser/accounts.spec.cjs) use Playwright and create test accounts. Start a local server with a disposable database from the repository root.
+Run `go test -race ./...` for the HTTP, WebSocket and SQLite tests. The optional Playwright tests cover [account flows](tests/browser/accounts.spec.cjs) and [profile stats and layout](tests/browser/profile.spec.cjs). They create test accounts, so start a local server with a disposable database from the repository root.
 
 ```sh
 DB_PATH="$(mktemp -d)/test.db" go run -tags dev ./cmd/web

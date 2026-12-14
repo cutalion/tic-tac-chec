@@ -190,13 +190,19 @@
                 </section>
                 <div id="profile-content" hidden>
                     <section class="card">
-                        <h3>Game record</h3>
-                        <p id="profile-empty" hidden>No finished games yet.</p>
+                        <div class="profile-record">
+                            <h3>Game record</h3>
+                            <span id="profile-total"></span>
+                        </div>
                         <dl class="profile-counts" id="profile-counts"></dl>
                     </section>
-                    <section class="card">
-                        <h3>Games played</h3>
-                        <dl class="profile-breakdown" id="profile-breakdown"></dl>
+                    <section class="card profile-stats-card">
+                        <h3 id="profile-games-heading">Games played</h3>
+                        <table class="profile-breakdown" id="profile-breakdown" aria-labelledby="profile-games-heading"></table>
+                    </section>
+                    <section class="card profile-stats-card" id="profile-head-to-head" hidden>
+                        <h3 id="profile-players-heading">Head to head</h3>
+                        <table class="profile-breakdown ph-no-capture ph-mask" id="profile-players" aria-labelledby="profile-players-heading"></table>
                     </section>
                     <section class="card">
                         <h3>Recent games</h3>
@@ -272,6 +278,17 @@
                 </div>
             </form>
         </dialog>
+
+        <template id="profile-table-header">
+            <thead>
+                <tr>
+                    <th scope="col">Win rate <small>Wins / games</small></th>
+                    <th scope="col">Overall</th>
+                    <th scope="col" aria-label="As White"><span class="profile-pawn piece-white" aria-hidden="true"></span>White</th>
+                    <th scope="col" aria-label="As Black"><span class="profile-pawn piece-black" aria-hidden="true"></span>Black</th>
+                </tr>
+            </thead>
+        </template>
 
         <template id="password-toggle">
             <button type="button" class="auth-icon">
